@@ -181,6 +181,9 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	// by the proxy unit's environment written before this point.
 	bootstrap.ControlPlaneURL = baseURL
 	client := NewHTTPClient(baseURL, WithHTTPClient(controlPlaneHTTPClient))
+	// A source pull resolves the box's binding as the proxy would (ADR
+	// 26-12-04-512 §2), from this process, over this transport.
+	proxyagent.SetPullResolveClient(controlPlaneHTTPClient)
 	// The identity key lives on the pool's durable storage, where its maker
 	// had it made and recorded its public half before this agent started (ADR
 	// 26-10-24-953 §4, ADR 0063): nothing registers it, and an agent with none
