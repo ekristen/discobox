@@ -441,7 +441,7 @@ inside the box. Only tools the user owns may ask to run on the user's host.
 ## Private Git sources
 
 When a pool needs credentials to fetch source objects it lacks,
-`--git-credentials=ask|lend|local` on `run`, `attach`, `start` or `console`
+`--git-credentials=ask|lend|local|secret:NAME` on `run`, `attach`, `start` or `console`
 chooses how this client supplies them. The flag overrides `git.credentials` in
 your client configuration. The default is `ask`. For example:
 
@@ -469,6 +469,13 @@ an option in a dialog does not save it.
   objects and sends them to the pool, without lending the upstream credential.
   The objects stay cached, and the first download passes through this machine
   twice.
+- `secret:NAME` pulls with the project secret `NAME` (a name or an ID) instead
+  of any credential on this machine. The client sends only the name; the
+  control plane resolves the secret, renews it if it is due, and lends its
+  token to the pool for the one pull. The secret does not have to be bound to
+  the box, but its own routes must let it be sent to the source's host. Nothing
+  is asked, so it works without a terminal. If the remote refuses the secret,
+  the delivery fails rather than falling back to your own credential.
 
 These choices decide consent, not where every fetch happens. Public sources
 and commits already cached need no question. A failed delivery leaves the box
@@ -477,7 +484,7 @@ noninteractive operation suppresses Git, askpass, credential-manager and SSH
 prompts. Configure a noninteractive credential helper, or an SSH key and known
 host, first.
 
-A box that creates another box fetches locally through its proxy, and cannot
-lend credentials. Use `local` there. The older spelling
+A box that creates another box fetches locally through its proxy, and can
+neither lend credentials nor name a secret. Use `local` there. The older spelling
 `run --lend-git-credentials` still works. True means `lend`, and false means
 `ask`. It cannot be combined with `--git-credentials`.
