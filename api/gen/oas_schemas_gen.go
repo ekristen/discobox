@@ -22304,30 +22304,44 @@ func (s *ProviderStatus) SetState(val string) {
 	s.State = val
 }
 
+// The credential for one pull, either lent (username and password) or named (secret, which the
+// control plane resolves and lends), never both (ADR 26-12-04-512).
 // Ref: #/components/schemas/PullSandboxSourceBody
 type PullSandboxSourceBody struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username OptString `json:"username"`
+	Password OptString `json:"password"`
+	// Name or ID of a secret in the sandbox's project whose token the control plane lends to the pull.
+	Secret OptString `json:"secret"`
 }
 
 // GetUsername returns the value of Username.
-func (s *PullSandboxSourceBody) GetUsername() string {
+func (s *PullSandboxSourceBody) GetUsername() OptString {
 	return s.Username
 }
 
 // GetPassword returns the value of Password.
-func (s *PullSandboxSourceBody) GetPassword() string {
+func (s *PullSandboxSourceBody) GetPassword() OptString {
 	return s.Password
 }
 
+// GetSecret returns the value of Secret.
+func (s *PullSandboxSourceBody) GetSecret() OptString {
+	return s.Secret
+}
+
 // SetUsername sets the value of Username.
-func (s *PullSandboxSourceBody) SetUsername(val string) {
+func (s *PullSandboxSourceBody) SetUsername(val OptString) {
 	s.Username = val
 }
 
 // SetPassword sets the value of Password.
-func (s *PullSandboxSourceBody) SetPassword(val string) {
+func (s *PullSandboxSourceBody) SetPassword(val OptString) {
 	s.Password = val
+}
+
+// SetSecret sets the value of Secret.
+func (s *PullSandboxSourceBody) SetSecret(val OptString) {
+	s.Secret = val
 }
 
 // PurgeSandboxNoContent is response for PurgeSandbox operation.
