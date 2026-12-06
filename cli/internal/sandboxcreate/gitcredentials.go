@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 )
 
 // GitCredentials is the client's consent policy for authenticated pool pulls.
@@ -13,6 +14,10 @@ const (
 	GitCredentialsAsk   GitCredentials = "ask"
 	GitCredentialsLend  GitCredentials = "lend"
 	GitCredentialsLocal GitCredentials = "local"
+	// GitCredentialsSecretPrefix starts secret:NAME, which answers a pool's
+	// credential request with a secret of the box's project, by name or ID,
+	// that the control plane lends in this machine's place (ADR 26-12-04-512).
+	GitCredentialsSecretPrefix = "secret:"
 )
 
 func (p GitCredentials) String() string { return string(p) }
@@ -22,9 +27,28 @@ func (p *GitCredentials) Set(value string) error {
 		*p = GitCredentials(value)
 		return nil
 	}
-	return fmt.Errorf("git credentials must be ask, lend, or local, got %q", value)
+	if name, ok := strings.CutPrefix(value, GitCredentialsSecretPrefix); ok {
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name {
+			return fmt.Errorf("git credentials secret:NAME needs a secret's name or ID, got %q", value)
+		}
+		*p = GitCredentials(value)
+		return nil
+	}
+	return fmt.Errorf("git credentials must be ask, lend, local, or secret:NAME, got %q", value)
 }
 func (*GitCredentials) Type() string { return "strategy" }
+
+// Secret is the secret secret:NAME names, and whether the policy is one.
+func (p GitCredentials) Secret() (string, bool) {
+	return strings.CutPrefix(string(p), GitCredentialsSecretPrefix)
+}
+
+// ConfigSchema lets client.yaml's schema take secret:NAME beside the three
+// fixed policies.
+func (GitCredentials) ConfigSchema() map[string]any {
+	return map[string]any{"type": "string", "default": string(GitCredentialsAsk), "pattern": `^(ask|lend|local|secret:\S+)$`}
+}
+
 func (p GitCredentials) Validate() error {
 	if p == "" {
 		return nil
@@ -35,6 +59,9 @@ func (p GitCredentials) Validate() error {
 	}
 	if p == GitCredentialsLend && os.Getenv("DISCOBOX") != "" {
 		return fmt.Errorf("a discobox cannot lend Git credentials; use --git-credentials=local")
+	}
+	if _, ok := p.Secret(); ok && os.Getenv("DISCOBOX") != "" {
+		return fmt.Errorf("a discobox cannot name a secret to pull with; use --git-credentials=local")
 	}
 	return nil
 }
