@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -55,11 +54,7 @@ func (s *sandboxService) pullSources(ctx context.Context, req *workerapimodel.Po
 				branch = "main"
 			}
 			workspace, _ := source.Workspace.Get()
-			request := sourcecache.PullRequest{Key: key, Remote: remote, SandboxID: req.SandboxId, Slug: source.Slug.Or(""), Commit: checkout.Commit.Or(""), Branch: branch, Snapshot: workspace.SnapshotRef.Or("") != "", WorkingPath: pullWorkingPath(source)}
-			result, err := s.runtime.GitCache().Pull(ctx, request, s.pullProgress(ctx, req.SandboxId, remote))
-			if err == nil && result.Status == sourcecache.NeedsCredential {
-				result, err = s.pullWithBinding(ctx, req, request, result)
-			}
+			result, err := s.runtime.GitCache().Pull(ctx, sourcecache.PullRequest{Key: key, Remote: remote, SandboxID: req.SandboxId, Slug: source.Slug.Or(""), Commit: checkout.Commit.Or(""), Branch: branch, Snapshot: workspace.SnapshotRef.Or("") != "", WorkingPath: pullWorkingPath(source)}, s.pullProgress(ctx, req.SandboxId, remote))
 			mu.Lock()
 			if err != nil && firstErr == nil {
 				firstErr = err
@@ -71,49 +66,6 @@ func (s *sandboxService) pullSources(ctx context.Context, req *workerapimodel.Po
 	wg.Wait()
 	return results, firstErr
 }
-
-// pullBindingResolver is the runtime that resolves a sandbox's sentinel for
-// this pool's own pull (sandboxruntime.ResolvePullSentinel).
-type pullBindingResolver interface {
-	ResolvePullSentinel(ctx context.Context, sandboxID, sentinel, host string) (value, secretID string, err error)
-}
-
-// pullWithBinding retries a pull refused for want of a credential, once, with
-// a binding the sandbox already holds whose routes admit both fetch requests
-// (ADR 26-12-04-512 §§1–2). With none, or when the resolver or the remote
-// refuses it, the anonymous result stands and a client delivers the source.
-// The value lives only in this pull's request and is never logged.
-func (s *sandboxService) pullWithBinding(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest, request sourcecache.PullRequest, anonymous sourcecache.Delivery) (sourcecache.Delivery, error) {
-	resolver, ok := s.runtime.(pullBindingResolver)
-	if !ok || anonymous.Host == "" {
-		return anonymous, nil
-	}
-	sentinel := sandboxruntime.PullSentinel(req, anonymous.Host, anonymous.Path, time.Now().UTC())
-	if sentinel == "" {
-		return anonymous, nil
-	}
-	value, secretID, err := resolver.ResolvePullSentinel(ctx, req.SandboxId, sentinel, anonymous.Host)
-	if err != nil || value == "" {
-		slog.WarnContext(ctx, "source pull binding did not resolve", "sandbox", req.SandboxId, "host", anonymous.Host, "error", err)
-		return anonymous, nil
-	}
-	request.Credential = &sourcecache.Credential{Username: pullUsername, Password: value}
-	result, err := s.runtime.GitCache().Pull(ctx, request, s.pullProgress(ctx, req.SandboxId, request.Remote))
-	if err != nil {
-		return anonymous, err
-	}
-	switch result.Status {
-	case sourcecache.Delivered:
-		slog.InfoContext(ctx, "source pulled with binding", "sandbox", req.SandboxId, "slug", request.Slug, "host", anonymous.Host, "path", anonymous.Path, "secret", secretID)
-	case sourcecache.NeedsCredential:
-		slog.WarnContext(ctx, "source pull binding refused by remote", "sandbox", req.SandboxId, "host", anonymous.Host, "secret", secretID)
-	}
-	return result, nil
-}
-
-// pullUsername is the username a binding's token is presented with. GitHub
-// and Forgejo accept any username beside a token.
-const pullUsername = "x-access-token"
 
 func (s *sandboxService) PoolPullSandboxSource(ctx context.Context, body *workerapimodel.PoolSourcePullRequest, params workerapi.PoolPullSandboxSourceParams) (*workerapimodel.SourceDelivery, error) {
 	if err := s.authorize(params.ProjectId, params.PoolId); err != nil {

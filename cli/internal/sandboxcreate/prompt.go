@@ -503,17 +503,6 @@ func declaredPromptSettings(ctx context.Context, opts PromptOptions, primary res
 	case primary.URL != "" && primary.Checkout.Commit != "":
 		where = primary.URL + "@" + primary.Checkout.Commit[:min(len(primary.Checkout.Commit), 12)]
 		settings, err = readRemoteSettings(ctx, primary.URL, primary.Checkout.Commit, primary.Checkout.RefName)
-		if wantedAsking(err) {
-			// A detached create from a host with no credential for the remote
-			// (ADR 26-12-04-512): the pool pulls the source with the box's own
-			// binding, but this machine cannot read the settings first. Said,
-			// not refused, so the box is made without what they declare.
-			if opts.Warn != nil {
-				opts.Warn(fmt.Sprintf("%s: this machine has no credential to read %s, so the sources and features it may declare are not applied",
-					where, sandboxconfig.SettingsFile))
-			}
-			return declaredSettings{}, nil
-		}
 	default:
 		return declaredSettings{}, nil
 	}

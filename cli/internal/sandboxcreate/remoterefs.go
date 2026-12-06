@@ -163,9 +163,6 @@ func lookNow(ctx context.Context, key remoteRefKey, prefetched error, runGit fun
 	if runGit == nil || sandboxgit.Noninteractive(ctx) {
 		pinned, err := resolveRemoteGitRef(ctx, key.url, key.ref, key.explicit, quietEnv(sandboxgit.NoPromptEnv), nil)
 		if wantedAsking(err) {
-			if pinned, ok := pinnedWithoutRemote(key.ref); ok {
-				return pinned, nil
-			}
 			err = needsCredential(key.url, err)
 		}
 		return pinned, err
@@ -282,23 +279,4 @@ func prefetchable(location string) bool {
 // which prefetchEnv keeps git from doing.
 func lookInTurn(err error) bool {
 	return errors.Is(err, errAsksItself) || wantedAsking(err)
-}
-
-// pinnedWithoutRemote is a ref that is already a commit named in full, which
-// a remote this machine may not read needs no lookup to pin (ADR
-// 26-12-04-512): a detached create from a host with no credential for the
-// remote names the commit itself. The pool's pull proves the remote has it,
-// with the box's own binding or a credential a client gives, and refuses the
-// create when it does not. The remote's default branch stays unknown, as it is
-// for any commit pinned without a lookup.
-func pinnedWithoutRemote(ref string) (remoteRef, bool) {
-	if len(ref) != 40 && len(ref) != 64 {
-		return remoteRef{}, false
-	}
-	for _, c := range ref {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return remoteRef{}, false
-		}
-	}
-	return remoteRef{commit: ref, refType: runSourceRefTypeCommit}, true
 }
