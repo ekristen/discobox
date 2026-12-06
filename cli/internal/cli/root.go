@@ -247,7 +247,7 @@ See "%[1]s run --help" for everything run takes.`, name),
 			return cmd.Help()
 		},
 	}
-	cmd.Flags().Var(&app.gitCredentials, "git-credentials", "Git credential `strategy`: ask, lend, or local; overrides git.credentials in client.yaml (default ask)")
+	cmd.Flags().Var(&app.gitCredentials, "git-credentials", "Git credential `strategy`: ask, lend, local, or secret:NAME (the project secret NAME pulls the source); overrides git.credentials in client.yaml (default ask)")
 	cmd.PersistentFlags().StringVar(&app.serverURL, "server", envOrDefault(serverEnv, endpoint.DefaultEndpoint()), "connect to `SERVER`, an endpoint or a server's name as \"discobox admin api serve\" lists it; defaults to the primary \"discobox admin remote primary\" set, and to the local server when none is")
 	// Its default is said in words: the endpoint it resolves to is this
 	// machine's socket path, which is noise in help.
@@ -339,7 +339,7 @@ See "%[1]s run --help" for everything run takes.`, name),
 	for _, child := range cmd.Commands() {
 		switch child.Name() {
 		case "run", "attach", "start", "console", "tui", "push", "configure":
-			child.Flags().Var(&app.gitCredentials, "git-credentials", "Git credential `strategy`: ask, lend, or local; overrides git.credentials in client.yaml (default ask)")
+			child.Flags().Var(&app.gitCredentials, "git-credentials", "Git credential `strategy`: ask, lend, local, or secret:NAME (the project secret NAME pulls the source); overrides git.credentials in client.yaml (default ask)")
 		}
 	}
 	return cmd, app

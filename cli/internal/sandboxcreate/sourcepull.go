@@ -68,12 +68,18 @@ func (d cacheDelivery) waitForPull(ctx context.Context, slug, remote, commit str
 				d.credentialUI.Lock()
 				defer d.credentialUI.Unlock()
 			}
+			if name, ok := d.options.Credentials.Secret(); ok {
+				// Named, so nothing is asked and nothing falls back: the
+				// launcher chose the identity that reads this source
+				// (ADR 26-12-04-512 §4).
+				return d.pullWithSecret(ctx, slug, name)
+			}
 			allowed := d.options.Credentials == GitCredentialsLend
 			if d.options.Credentials == GitCredentialsLocal {
 				return false, nil
 			}
 			if !allowed && d.options.ConfirmCredential == nil {
-				return false, fmt.Errorf("%s needs Git credentials: choose --git-credentials=local or --git-credentials=lend, or set git.credentials in %s; retry with discobox attach --git-credentials=local %s", displaySafe(remote), d.options.ConfigPath, d.sandboxID)
+				return false, fmt.Errorf("%s needs Git credentials: choose --git-credentials=local, --git-credentials=lend or --git-credentials=secret:NAME, or set git.credentials in %s; retry with discobox attach --git-credentials=local %s", displaySafe(remote), d.options.ConfigPath, d.sandboxID)
 			}
 			if !allowed && d.options.ConfirmCredential != nil {
 				allowed, err = d.options.ConfirmCredential(ctx, state.Host.Or("")+"/"+state.Path.Or(""))
@@ -116,6 +122,25 @@ func (d cacheDelivery) waitForPull(ctx context.Context, slug, remote, commit str
 	}
 }
 
+// pullWithSecret asks the control plane to pull slug with the project secret
+// name, which it resolves and lends in this machine's place. No credential
+// leaves this machine. A refusal is the delivery's answer: the source stays
+// owed, for a later attach with another policy.
+func (d cacheDelivery) pullWithSecret(ctx context.Context, slug, name string) (bool, error) {
+	d.report.step(Step("pool pulling with secret " + displaySafe(name)))
+	res, err := d.client.PullSandboxSource(ctx, &apimodel.PullSandboxSourceBody{Secret: apiclientgen.NewOptString(name)}, apiclientgen.PullSandboxSourceParams{ProjectId: d.projectID, SandboxId: d.sandboxID, Slug: slug})
+	if err != nil {
+		return false, fmt.Errorf("pull with secret %s: %w", displaySafe(name), err)
+	}
+	switch res := res.(type) {
+	case *apimodel.Sandbox:
+		return true, nil
+	case *apiclientgen.ErrorModelStatusCode:
+		return false, fmt.Errorf("pull with secret %s: %s (%d); deliver it later with discobox attach --git-credentials=local %s", displaySafe(name), displaySafe(res.Response.Detail.Or("refused")), res.StatusCode, d.sandboxID)
+	}
+	return false, fmt.Errorf("pull with secret %s: unexpected response %T", displaySafe(name), res)
+}
+
 func (d cacheDelivery) lend(ctx context.Context, slug string, state apimodel.SourceDelivery) (bool, error) {
 	if strings.IndexFunc(state.Protocol.Or("")+state.Host.Or("")+state.Path.Or(""), unicode.IsControl) >= 0 {
 		return false, fmt.Errorf("invalid Git credential target")
@@ -156,7 +181,7 @@ func (d cacheDelivery) lend(ctx context.Context, slug string, state apimodel.Sou
 		if credential["password"] == "" {
 			return false, nil
 		}
-		res, err := d.client.PullSandboxSource(ctx, &apimodel.PullSandboxSourceBody{Username: credential["username"], Password: credential["password"]}, apiclientgen.PullSandboxSourceParams{ProjectId: d.projectID, SandboxId: d.sandboxID, Slug: slug})
+		res, err := d.client.PullSandboxSource(ctx, &apimodel.PullSandboxSourceBody{Username: apiclientgen.NewOptString(credential["username"]), Password: apiclientgen.NewOptString(credential["password"])}, apiclientgen.PullSandboxSourceParams{ProjectId: d.projectID, SandboxId: d.sandboxID, Slug: slug})
 		if err != nil {
 			return false, err
 		}

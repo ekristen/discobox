@@ -53,7 +53,7 @@ type Config struct {
 
 // Git controls authentication consent for client source delivery.
 type Git struct {
-	Credentials sandboxcreate.GitCredentials `yaml:"credentials" default:"ask" enum:"ask,lend,local" doc:"How to answer a private source's pool credential request: ask each time, lend credentials through the control plane to the pool, or fetch locally and send objects. Saving lend authorizes future eligible pulls without another consent question. --git-credentials overrides this machine-wide preference. This is consent, not a forced fetch location; public and cached sources need none."`
+	Credentials sandboxcreate.GitCredentials `yaml:"credentials" default:"ask" doc:"How to answer a private source's pool credential request: ask each time, lend credentials through the control plane to the pool, fetch locally and send objects, or secret:NAME to have the control plane lend the project secret NAME in this machine's place. Saving lend authorizes future eligible pulls without another consent question. --git-credentials overrides this machine-wide preference. This is consent, not a forced fetch location; public and cached sources need none."`
 }
 
 // Run is what a create takes by default.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -1140,6 +1141,62 @@ func (s *Service) ResolveSandboxRawSecret(ctx context.Context, poolID, sandboxID
 	}
 	out.BindingID = r.binding.ID
 	return out, nil
+}
+
+// ResolveSecretForPull is the token of a secret a person named to answer a
+// pool's credential request for one of sandbox's sources (ADR 26-12-04-512
+// §2). It is the third door a value leaves by, and the narrowest: the caller
+// lends it to that one pull and drops it. The secret need not be bound to the
+// sandbox (§3): whoever may create the box may bind any of its project's
+// secrets to it. A discobox never names one, an anonymous secret is never
+// named, and a secret with no token cannot fetch. It is still held to its own
+// routes, the lists every binding of it is held to first (store.RouteLists):
+// both requests a fetch of remote makes must pass them, as the proxy would
+// judge them. A token due for renewal is renewed first, attributed to the
+// sandbox, as a proxy resolve would.
+func (s *Service) ResolveSecretForPull(ctx context.Context, sandbox *model.Sandbox, ref, remote string) (token, secretID string, err error) {
+	if principal, ok := auth.PrincipalFromContext(ctx); ok && principal.Type == auth.PrincipalTypeSandbox {
+		return "", "", apperrors.NewStatusError(http.StatusForbidden, "a discobox cannot name a secret to pull with")
+	}
+	secret, err := s.lookupSecret(ctx, sandbox.ProjectID, ref)
+	if err != nil {
+		return "", "", err
+	}
+	if secret.Anonymous {
+		return "", "", apperrors.NewStatusError(http.StatusNotFound, fmt.Sprintf("secret %s not found", strings.TrimSpace(ref)))
+	}
+	if err := fetchAllowed(secret, remote); err != nil {
+		return "", "", err
+	}
+	out, err := s.handOut(ctx, resolved{secret: secret, sandbox: sandbox, ok: true})
+	if err != nil {
+		return "", "", err
+	}
+	if out.Value == nil || strings.TrimSpace(out.Value.Token) == "" {
+		return "", "", apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("secret %s has no token to fetch with", secret.Name))
+	}
+	return out.Value.Token, secret.ID, nil
+}
+
+// fetchAllowed refuses a secret whose own routes do not let it be sent with
+// both requests a fetch of remote makes: the ref advertisement and the pack.
+func fetchAllowed(secret *model.Secret, remote string) error {
+	u, err := url.Parse(strings.TrimSpace(remote))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return apperrors.NewStatusError(http.StatusBadRequest, "a secret pulls only an HTTPS remote")
+	}
+	host := normalizeHost(u.Hostname())
+	base := "https://" + u.Host + strings.TrimSuffix(u.EscapedPath(), "/")
+	lists := append([][]secretroute.Route{secret.Routes}, secret.RouteConstraints...)
+	for _, req := range []secretroute.Request{
+		{Method: http.MethodGet, Host: host, URL: base + "/info/refs?service=git-upload-pack", Header: http.Header{}, At: []string{secretroute.InHeaders}},
+		{Method: http.MethodPost, Host: host, URL: base + "/git-upload-pack", Header: http.Header{"Content-Type": {"application/x-git-upload-pack-request"}}, At: []string{secretroute.InHeaders}},
+	} {
+		if ok, why := secretroute.Decide(lists, req); !ok {
+			return apperrors.NewStatusError(http.StatusForbidden, fmt.Sprintf("secret %s may not be sent to fetch %s: %s", secret.Name, host, why))
+		}
+	}
+	return nil
 }
 
 // resolved is what a pool's resolve of a sentinel stands on, read once for

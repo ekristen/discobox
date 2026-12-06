@@ -904,13 +904,16 @@ components:
         PullSandboxSourceBody:
             additionalProperties: false
             type: object
-            required: [username, password]
+            description: The credential for one pull, either lent (username and password) or named (secret, which the control plane resolves and lends), never both (ADR 26-12-04-512).
             properties:
                 username:
                     type: string
                 password:
                     type: string
                     writeOnly: true
+                secret:
+                    description: Name or ID of a secret in the sandbox's project whose token the control plane lends to the pull.
+                    type: string
         CompleteSandboxSourcePushBody:
             additionalProperties: false
             properties:

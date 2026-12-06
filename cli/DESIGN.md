@@ -2760,8 +2760,8 @@ The pool also tries each remote anonymously over HTTPS while creating the
 sandbox (ADR 26-10-23-948). A client already holding the commit pushes at once.
 Otherwise it waits for the recorded result: a delivered source needs nothing;
 a failed pull falls back to the client fetch and push. For `needs_credential`,
-`DeliveryOptions` carries the resolved typed `ask`/`lend`/`local` client policy
-(ADR 26-11-04-253). `--git-credentials` overrides machine-wide
+`DeliveryOptions` carries the resolved typed `ask`/`lend`/`local`/`secret:NAME`
+client policy (ADR 26-11-04-253, 26-12-04-512). `--git-credentials` overrides machine-wide
 `git.credentials` in `client.yaml`, whose default is `ask`; the deprecated
 `run --lend-git-credentials` input maps true to `lend` and false to `ask`,
 and conflicts with the new flag. The invocation context carries the resolved
@@ -2778,8 +2778,10 @@ pool request, approves on success and rejects on authentication failure. Retries
 are finite; an unavailable helper or unfinished pool pull reports its fallback
 to local fetch. Interactive questions and Git prompting are serialized across
 sources. Both frontends explain the highlighted choice before confirmation;
-cancel aborts, and console hover previews without confirming. Sandbox clients
-fetch and push for ask/local and reject lend. The server still refuses lending
+cancel aborts, and console hover previews without confirming. `secret:NAME` sends
+only the name in the synchronous pool request, asks nothing, runs no helper, and
+fails the delivery on a refusal rather than falling back. Sandbox clients
+fetch and push for ask/local and reject lend and secret:NAME. The server still refuses lending
 from a sandbox principal.
 
 Noninteractive invocations carry a shared execution policy through ref resolution,
