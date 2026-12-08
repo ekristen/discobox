@@ -117,23 +117,28 @@ into a resolve answer. What reaches a pool is §3's derived key.
 ### 2. The sandbox holds sentinels shaped like AWS credentials
 
 A box bound to an `aws` secret gets three sentinels: an access key ID
-(`ASIA{base32:16}` for `assume-role`, `AKIA{base32:16}` for `static`; the
-`AKIA` row is already in `pkg/secretformat/infer.go`), a secret access key
-(`{base64:40}`), and with `assume-role` a session token. SDKs check none of
-them beyond shape.
+(`ASIA{base32:16}` for `assume-role`, `AKIA{base32:16}` for `static`), a
+secret access key (40 base64 characters), and with `assume-role` a session
+token. SDKs check none of them beyond shape.
 
-They are delivered as a shared credentials file, `AWS_SHARED_CREDENTIALS_FILE`,
-with one profile per `aws` binding, named after the binding. A box with exactly
-one `aws` binding also gets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
-`AWS_SESSION_TOKEN`, so a tool with no profile support works. Region is not a
-secret, and stays the box's own configuration.
+Only the access key ID sentinel is minted and stored, as every sentinel is,
+one row per variable. The other two are derived from it (`pkg/sigv4`:
+`SecretKeySentinel`, `SessionTokenSentinel`), by the control plane that
+delivers them and by the proxy that checks a signature with them. Sentinels
+are not secret, so deriving them gives nothing away, and the store and the
+pool's configuration keep one sentinel per binding. The key ID's prefix says
+whether a session token comes with it.
 
-`agentcreds.Credential` (`pkg/agentcreds/protocol.go`) has one `EnvVar` today.
-It gains `Profile`, and an `aws` binding names a profile in place of a
-variable.
+An `aws` binding is delivered in a variable ending `ACCESS_KEY_ID`, and the
+other two beside it with the prefix carried over: `AWS_ACCESS_KEY_ID` brings
+`AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, `R2_ACCESS_KEY_ID` brings
+`R2_SECRET_ACCESS_KEY`. A binding in any other variable is refused. Region is
+not a secret, and stays the box's own configuration. A shared credentials
+file with a profile per binding is deferred: variables reach every SDK and
+CLI, and need no change to `agentcreds.Credential`.
 
-The three sentinels are one group in the proxy's configuration, keyed by the
-access key ID sentinel. Each has a role:
+The proxy reads a sentinel as an access key ID from where it stands in the
+request, not from a group in its configuration. Each has a role:
 
 - **The access key ID sentinel** identifies the binding. It appears in the
   `Credential=` of `Authorization`, or `X-Amz-Credential` of a presigned
@@ -170,7 +175,8 @@ the role allows.
 
 ### 4. Sessions are minted per box, and carry the box
 
-`assume-role` sessions are minted per binding, not per secret. This departs
+`assume-role` sessions are minted per box, not per secret or per binding (a
+binding on a harness config or the project covers many boxes). This departs
 from 109 §5, where one installation token is shared by every box. AWS gives a
 per-box session something a GitHub token cannot carry:
 
@@ -178,8 +184,8 @@ per-box session something a GitHub token cannot carry:
   shows it on every call.
 - `SourceIdentity` is the box's ID. AWS keeps it through role chaining, and the
   box cannot change it.
-- Session tags: `discobox-box`, `discobox-project`, and the binding's own
-  (optional, at most 50, as AWS allows). A role's policy can require
+- Session tags: `discobox-box` and `discobox-project`. Tags a binding names
+  are deferred. A role's policy can require
   `aws:RequestTag/discobox-box` to equal `${aws:PrincipalTag/discobox-box}` on
   create, and `aws:ResourceTag/discobox-box` to equal it on delete. A box can
   then delete only what it made.
@@ -189,15 +195,17 @@ The server signs `sts:AssumeRole` itself, in code, to the STS endpoint of
 fences are met as 109 §4 meets them: a fixed endpoint, no redirects
 (`tokenHTTPClient`), and the request built by code.
 
-Minted sessions are held in the server's memory, keyed by `(secret, binding)`,
-and are not sealed into the secret's row. A restart re-mints. Two server
-replicas may each mint, and two sessions are two valid sessions. Renewal uses
-`ensureFresh`'s 5-minute skew (`renew.go`), and `renews`/`canRenew` include
-the type, dispatched as 109 §2 dispatches.
+Minted sessions are held in the server's memory, keyed by `(secret, value
+generation, box)`, and are not sealed into the secret's row. A restart
+re-mints, and a replaced value mints anew. Two server replicas may each mint,
+and two sessions are two valid sessions. A session within five minutes of its
+expiry is minted again on resolve; it is not OAuth's renewal, and does not go
+through `ensureFresh`.
 
-A secret whose binding cannot be minted for (the role's trust policy refuses
-the tags, say) answers as a refused renewal does: `refresh-failed`, naming
-STS's error code.
+A box a session cannot be minted for (the role's trust policy refuses the
+tags, say: STS answers a 4xx with a code) is denied, and the refusal is
+logged with STS's code. Recording it as `refresh-failed` against the secret
+is deferred. Any other failure is no answer, and the pool holds the request.
 
 ### 5. The proxy signs exactly what the sandbox signed
 
@@ -268,28 +276,31 @@ minting a real one would hand the credential's reach out of the box.
   will refuse. A re-signed request that a gateway matches is refused
   (`sigv4: gateway would change a signed request`).
 - **Retry.** AWS answers a dead credential with 400 or 403 and an error code
-  (`x-amzn-ErrorType`, or the code in an XML or JSON body), not 401. The proxy
-  maps `ExpiredToken`, `ExpiredTokenException` and `InvalidClientTokenId` to a
-  forced renewal, as 0059 retries a 401. It re-signs and resends once, when it
-  holds the body (§5.1: hashed or declared-hash and buffered).
-  `SignatureDoesNotMatch` is never retried or reported against the secret: it
-  is a proxy fault. It is audited as one.
+  (`x-amzn-ErrorType`, or the code in an XML or JSON body), not 401. A
+  re-signed request is neither retried nor reported: sessions are minted again
+  before they expire, and keys are held no longer than their scope's day.
+  Mapping `ExpiredToken`, `ExpiredTokenException` and `InvalidClientTokenId` to
+  a forced renewal and one resend is deferred until one is seen in use.
 - **Cache.** A re-signed request's response is never cached: its key would
   outlive a session, and AWS answers vary with who asked.
-- **Audit.** The row records the request as the sandbox sent it, with its
-  sentinels, as today. It also records the credential scope (region and
-  service) and, for a session, the `RoleSessionName`, so the audit can be
-  joined with CloudTrail.
+- **Audit.** The row records the request with the headers the proxy wrote
+  redacted (`Authorization`, `X-Amz-Date`, `X-Amz-Security-Token`), the secret
+  it spent, and for a presigned request the URL as the sandbox sent it. Its
+  response is an exchange: never cached, its headers redacted. Recording the
+  scope and `RoleSessionName` in the row, to join it with CloudTrail, is
+  deferred; the trace span carries the scope.
 
 ### 7. Routes are hosts and paths, and IAM is the action boundary
 
 Routes are unchanged. A host-level route reaches a service and region:
 `iam.amazonaws.com`, `s3.us-east-1.amazonaws.com`,
 `*.s3.us-east-1.amazonaws.com` for virtual-hosted buckets, or
-`<account>.r2.cloudflarestorage.com`. The proxy also refuses a request whose
-credential scope names a region or service that the host does not serve
-(`sigv4: scope does not match host`). A box therefore cannot sign for `iam` and
-send to some other host.
+`<account>.r2.cloudflarestorage.com`. The proxy also refuses a request to an
+`amazonaws.com` host whose region label is not the credential scope's
+(`sigv4: scope does not match host`), so a key is asked for only for the region
+the request goes to. The service is not matched to the host: a signing name
+often differs from its endpoint's label (`ses` at `email.…`, `execute-api` at
+an API's own host), and a key for one service signs nothing another accepts.
 
 Which actions a box may call stays IAM's decision: the role, the session
 policy, and the SCPs on the account. Matching on the AWS operation in a route

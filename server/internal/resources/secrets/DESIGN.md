@@ -442,9 +442,10 @@ model in the handlers over this resource's `ListSecretRequests` and
 `ListTrustRequests`: one call per server per beat, each item answered on its
 own resource's routes.
 
-## Two types, both doing work
+## Three types, each doing work
 
-A secret is a **token** or an **oauth** credential, and nothing else.
+A secret is a **token**, an **oauth** credential, or **aws** credentials
+([below](#aws-credentials-are-signed-with-never-swapped)), and nothing else.
 
 `token` is one opaque string, not named after an HTTP scheme: the proxy swaps
 the value into whatever header the sandbox put it in — `x-api-key`,
@@ -457,13 +458,44 @@ the same field. The server never trades a stored key for a token itself (see
 [A retired exchange secret](#a-retired-exchange-secret)).
 
 There is no username/password or private-key type: cleartext leaves only
-through `ResolveSandboxSecret`, which emits `Value.Token`, so such a credential
-has no path into a sandbox. `migrateSecretTypes` (in `internal/database`'s
+through `ResolveSandboxSecret`, which emits `Value.Token` (or, for aws, a key
+derived per scope), so such a credential has no path into a sandbox. `migrateSecretTypes` (in `internal/database`'s
 `DB.Migrate`, at every startup) holds stored data to these types: it renames
 `bearer` rows to `token` and deletes `git` and `ssh` ones with the requests,
 bindings and sentinels standing on them. The API validates the enum on the way
 out as well as in, so one row left behind would fail to serialize and take the
 whole secret listing with it.
+
+## AWS credentials are signed with, never swapped
+
+An `aws` secret ([ADR 26-12-04-798](../../../../docs/adr/26-12-04-798-a-secret-may-be-aws-credentials-the-pool-proxy-signs-with.md),
+`aws.go`) holds a source key and a mode in `SecretValue.AWS`, sealed and never
+returned (`describeAWS` shows the mode, role and the key ID's last four). A
+SigV4 request carries a signature, not the secret, so its sentinel is never
+swapped: the pool's proxy signs again what the sandbox signed
+([proxy](../../../../proxy/DESIGN.md#re-signing-an-aws-sigv4-request)).
+
+- **Shape.** The sentinel is an access key ID, `ASIA…` for `assume-role`,
+  `AKIA…` for `static` (`awsFormat`, set at create; the mode cannot change,
+  since a session's sentinels come with a token). Its secret key and session
+  token sentinels are derived from it (`pkg/sigv4`), not stored.
+- **Delivery.** A binding is delivered in a variable ending `ACCESS_KEY_ID`
+  (`checkAWSBinding`, run with `checkRawBinding` on every binding write); the
+  sandbox service delivers `…SECRET_ACCESS_KEY` and, for a session,
+  `…SESSION_TOKEN` beside it (`sentinelDelivery`, `sigv4.DeliveredEnv`). Only
+  the key ID is a sentinel the pool watches. Never raw.
+- **Resolve.** `ResolveSandboxSecret` with a scope (day, region, service)
+  answers `SigV4Grant`: the key ID, the session token, and the key derived
+  for that scope, held no longer than the session, the scope's day, or the
+  grant. Without a scope, or for a day more than one off the server's, it is
+  denied.
+- **Sessions.** `assume-role` mints per (secret, value generation, discobox),
+  in memory, again within five minutes of expiry: `RoleSessionName` the box's
+  name, `SourceIdentity` its ID, tags `discobox-box` and `discobox-project`.
+  The server signs `AssumeRole` itself at the region's fixed STS endpoint,
+  following no redirect. STS refusing (a 4xx with a code) is a denial, logged
+  with STS's code; anything else is no answer, and the pool holds the
+  request.
 
 ## What the API says about a credential
 
