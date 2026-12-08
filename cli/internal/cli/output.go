@@ -921,6 +921,28 @@ func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {
 		// is one that will expire and stay expired.
 		fmt.Fprintf(tw, "REFRESHABLE\t%t\n", oauth.Refreshable.Or(false))
 	}
+	// What an aws credential is: how it signs and as what, never the secret.
+	if aws, ok := secret.AWS.Get(); ok {
+		fmt.Fprintf(tw, "AWS MODE\t%s\n", aws.Mode)
+		if suffix := aws.AccessKeyIdSuffix.Or(""); suffix != "" {
+			fmt.Fprintf(tw, "ACCESS KEY ID\t…%s\n", suffix)
+		}
+		if role := aws.RoleArn.Or(""); role != "" {
+			fmt.Fprintf(tw, "ROLE\t%s\n", role)
+		}
+		if aws.ExternalId.Or(false) {
+			fmt.Fprintf(tw, "EXTERNAL ID\tset\n")
+		}
+		if aws.SessionPolicy.Or(false) {
+			fmt.Fprintf(tw, "SESSION POLICY\tset\n")
+		}
+		if seconds := aws.DurationSeconds.Or(0); seconds > 0 {
+			fmt.Fprintf(tw, "SESSION LASTS\t%s\n", formatSeconds(seconds))
+		}
+		if region := aws.StsRegion.Or(""); region != "" {
+			fmt.Fprintf(tw, "STS REGION\t%s\n", region)
+		}
+	}
 	// A token's lifetime and how it is renewed (ADR 26-09-25-122): the
 	// command is advice to whoever renews it, shown as they would type it.
 	if command, ok := secret.RefreshCommand.Get(); ok && len(command) > 0 {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -62,7 +63,19 @@ type secretValueOptions struct {
 	scopes           []string
 	expiresAt        int64
 	subscriptionType string
+	// An aws secret's source key and how it signs (ADR 26-12-04-798).
+	awsMode              string
+	awsAccessKeyID       string
+	awsSecretKeyFile     string
+	awsRoleARN           string
+	awsExternalID        string
+	awsSessionPolicyFile string
+	awsSessionDuration   time.Duration
+	awsSTSRegion         string
 }
+
+// awsValueFlags are the flags that make an aws value.
+var awsValueFlags = []string{"mode", "access-key-id", "secret-access-key-file", "role-arn", "external-id", "session-policy-file", "session-duration", "sts-region"}
 
 func (a *App) newSecretCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "secret", Aliases: []string{"secrets"}, Short: "Manage project secrets"}
@@ -149,6 +162,18 @@ A sentinel stands in for the secret inside a discobox, shaped like the value so
 a client that checks a key's prefix accepts it. --format sets that shape when
 reading it from the value gets it wrong, and is kept when the value changes.
 
+An aws secret (--type aws) is never swapped: a discobox signs with sentinels
+shaped like AWS credentials, and its pool's proxy signs the request again with
+a key derived for the day, region and service. --mode assume-role mints a
+session per discobox from --role-arn; --mode static signs with the key itself,
+for S3-compatible stores. Bind it in a variable ending ACCESS_KEY_ID, such as
+AWS_ACCESS_KEY_ID: the secret key and session token arrive beside it.
+
+  discobox secret create --name aws --type aws --mode assume-role \
+    --access-key-id AKIA... --secret-access-key-file - \
+    --role-arn arn:aws:iam::123456789012:role/discobox \
+    --route 'iam.amazonaws.com' --route 's3.us-east-1.amazonaws.com'
+
 ` + routeHelp, RunE: func(cmd *cobra.Command, _ []string) error {
 		client, err := a.apiClient()
 		if err != nil {
@@ -194,7 +219,7 @@ reading it from the value gets it wrong, and is kept when the value changes.
 		return a.writeSecret(cmd, secret)
 	}}
 	cmd.Flags().StringVar(&name, "name", "", "Secret name")
-	cmd.Flags().StringVar(&secretType, "type", "", "Secret type: token or oauth (default token)")
+	cmd.Flags().StringVar(&secretType, "type", "", "Secret type: token, oauth or aws (default token)")
 	cmd.Flags().Var(ttl, "max-binding-ttl", maxBindingTTLCreateFlagUsage)
 	cmd.Flags().Bool("allow-raw", false, allowRawFlagUsage)
 	cmd.Flags().StringVar(&format, "format", "", secretFormatFlagUsage)
@@ -913,6 +938,61 @@ func addSecretValueFlags(flags *pflag.FlagSet, opts *secretValueOptions) {
 	flags.StringArrayVar(&opts.scopes, "scope", nil, "What the grant may do, as the authorization server returned it (repeatable)")
 	flags.Int64Var(&opts.expiresAt, "access-token-expires-at", 0, "When the access token goes stale, unix milliseconds")
 	flags.StringVar(&opts.subscriptionType, "subscription-type", "", "The plan or account kind the grant belongs to")
+	flags.StringVar(&opts.awsMode, "mode", "", "aws: assume-role (a session per discobox) or static (the key itself)")
+	flags.StringVar(&opts.awsAccessKeyID, "access-key-id", "", "aws: the source access key ID")
+	flags.StringVar(&opts.awsSecretKeyFile, "secret-access-key-file", "", "aws: a file holding the source secret access key, or - for stdin")
+	flags.StringVar(&opts.awsRoleARN, "role-arn", "", "aws assume-role: the role each discobox's session assumes")
+	flags.StringVar(&opts.awsExternalID, "external-id", "", "aws assume-role: the external ID the role's trust policy asks for")
+	flags.StringVar(&opts.awsSessionPolicyFile, "session-policy-file", "", "aws assume-role: a file holding an inline session policy (JSON), which can only narrow the role")
+	flags.DurationVar(&opts.awsSessionDuration, "session-duration", 0, "aws assume-role: how long a session lasts, 15m to 1h (default 1h)")
+	flags.StringVar(&opts.awsSTSRegion, "sts-region", "", "aws assume-role: the region whose STS endpoint mints sessions (default us-east-1)")
+}
+
+// awsValue reads the aws flags into a value, reading the secret access key
+// and the session policy from their files.
+func awsValue(stdin io.Reader, opts secretValueOptions) (apimodel.SecretAWSValue, error) {
+	value := apimodel.SecretAWSValue{AccessKeyId: strings.TrimSpace(opts.awsAccessKeyID), Mode: apiclientgen.SecretAWSValueMode(strings.TrimSpace(opts.awsMode))}
+	if value.Mode == "" {
+		return value, fmt.Errorf("--mode is assume-role or static")
+	}
+	if opts.awsSecretKeyFile == "" {
+		return value, fmt.Errorf("--secret-access-key-file names a file holding the secret access key, or - for stdin")
+	}
+	secret, err := readValueFile(stdin, opts.awsSecretKeyFile)
+	if err != nil {
+		return value, fmt.Errorf("--secret-access-key-file: %w", err)
+	}
+	value.SecretAccessKey = strings.TrimSpace(secret)
+	if opts.awsRoleARN != "" {
+		value.SetRoleArn(apiclientgen.NewOptString(strings.TrimSpace(opts.awsRoleARN)))
+	}
+	if opts.awsExternalID != "" {
+		value.SetExternalId(apiclientgen.NewOptString(opts.awsExternalID))
+	}
+	if opts.awsSessionPolicyFile != "" {
+		policy, err := readValueFile(stdin, opts.awsSessionPolicyFile)
+		if err != nil {
+			return value, fmt.Errorf("--session-policy-file: %w", err)
+		}
+		value.SetSessionPolicy(apiclientgen.NewOptString(policy))
+	}
+	if opts.awsSessionDuration != 0 {
+		value.SetDurationSeconds(apiclientgen.NewOptInt64(int64(opts.awsSessionDuration / time.Second)))
+	}
+	if opts.awsSTSRegion != "" {
+		value.SetStsRegion(apiclientgen.NewOptString(strings.TrimSpace(opts.awsSTSRegion)))
+	}
+	return value, nil
+}
+
+// readValueFile reads a file a flag names, - being stdin.
+func readValueFile(stdin io.Reader, path string) (string, error) {
+	if path == "-" {
+		b, err := io.ReadAll(stdin)
+		return string(b), err
+	}
+	b, err := os.ReadFile(path)
+	return string(b), err
 }
 
 // The lifetime flags, said once. A binding's lifetime and a secret's ceiling
@@ -1065,6 +1145,13 @@ func secretValueFromOptions(flags *pflag.FlagSet, opts secretValueOptions) (apim
 	if flags.Changed("subscription-type") {
 		value.SetSubscriptionType(apiclientgen.NewOptString(opts.subscriptionType))
 	}
+	if slices.ContainsFunc(awsValueFlags, flags.Changed) {
+		aws, err := awsValue(os.Stdin, opts)
+		if err != nil {
+			return apimodel.SecretValue{}, err
+		}
+		value.SetAWS(apiclientgen.NewOptSecretAWSValue(aws))
+	}
 	return value, nil
 }
 
@@ -1078,7 +1165,7 @@ func secretValueFlagsWithoutJSONChanged(flags *pflag.FlagSet) bool {
 			return true
 		}
 	}
-	return false
+	return slices.ContainsFunc(awsValueFlags, flags.Changed)
 }
 
 func createSecretBodyType(value string) (apiclientgen.CreateSecretBodyType, error) {
@@ -1087,8 +1174,10 @@ func createSecretBodyType(value string) (apiclientgen.CreateSecretBodyType, erro
 		return apiclientgen.CreateSecretBodyTypeToken, nil
 	case "oauth":
 		return apiclientgen.CreateSecretBodyTypeOAuth, nil
+	case "aws":
+		return apiclientgen.CreateSecretBodyTypeAWS, nil
 	default:
-		return "", fmt.Errorf("secret type must be token or oauth")
+		return "", fmt.Errorf("secret type must be token, oauth or aws")
 	}
 }
 
