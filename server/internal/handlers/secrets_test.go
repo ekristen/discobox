@@ -13,6 +13,7 @@ import (
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
+	"github.com/discobox-ai/discobox/pkg/sigv4"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	svcapi "github.com/discobox-ai/discobox/server/internal/services"
@@ -144,7 +145,7 @@ func (fakeSecretService) ListBoundSecrets(context.Context, string, string, strin
 	return []svcapi.BoundSecret{{Binding: binding, SecretName: "github", RouteLists: [][]model.SecretRoute{{{Hosts: []string{"*"}}}, binding.Routes}}}, nil
 }
 
-func (fakeSecretService) ResolveSandboxSecret(context.Context, string, string, string, string) (*model.SandboxSecretResolution, error) {
+func (fakeSecretService) ResolveSandboxSecret(context.Context, string, string, string, string, *sigv4.Scope) (*model.SandboxSecretResolution, error) {
 	return &model.SandboxSecretResolution{Status: model.SecretRequestStatusPending}, nil
 }
 
@@ -243,7 +244,7 @@ func assertResponseDoesNotContain(t *testing.T, res any, needle string) {
 // resolvingSecretService approves every resolve with one secret's value.
 type resolvingSecretService struct{ fakeSecretService }
 
-func (resolvingSecretService) ResolveSandboxSecret(context.Context, string, string, string, string) (*model.SandboxSecretResolution, error) {
+func (resolvingSecretService) ResolveSandboxSecret(context.Context, string, string, string, string, *sigv4.Scope) (*model.SandboxSecretResolution, error) {
 	return &model.SandboxSecretResolution{
 		Status:      model.SecretRequestStatusApproved,
 		Value:       &model.SecretValue{Token: "real-token"},
@@ -259,7 +260,7 @@ func TestResolveSandboxSecretNamesTheSecret(t *testing.T) {
 	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
 		Type: auth.PrincipalTypePool, PoolID: "pool-1", Scopes: []string{poolauth.ScopeSecretResolve},
 	})
-	res, err := h.ResolveSandboxSecret(ctx, &serverapi.ResolveSandboxSecretBody{SandboxId: "sb-1", Sentinel: "SENT", Host: "api.example.com"}, serverapi.ResolveSandboxSecretParams{PoolId: "pool-1"}, nil)
+	res, err := h.ResolveSandboxSecret(ctx, &serverapi.ResolveSandboxSecretBody{SandboxId: "sb-1", Sentinel: "SENT", Host: "api.example.com"}, serverapi.ResolveSandboxSecretParams{PoolId: "pool-1"})
 	if err != nil {
 		t.Fatalf("ResolveSandboxSecret() error = %v", err)
 	}

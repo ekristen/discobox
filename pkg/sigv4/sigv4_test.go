@@ -1,6 +1,7 @@
 package sigv4_test
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 )
 
 // The examples AWS publishes in its SigV4 documentation and test suite.
+//
+//nolint:gosec // G101: AWS's published example key, not a credential.
 const (
 	exampleKeyID  = "AKIDEXAMPLE"
 	exampleSecret = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"
@@ -20,7 +23,7 @@ const (
 
 func request(t *testing.T, method, rawURL string, headers map[string]string) *http.Request {
 	t.Helper()
-	req, err := http.NewRequest(method, rawURL, nil)
+	req, err := http.NewRequestWithContext(context.Background(), method, rawURL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +46,7 @@ func TestDeriveKeyMatchesAWSExample(t *testing.T) {
 
 func TestSignatureMatchesAWSExamples(t *testing.T) {
 	scope := sigv4.Scope{Date: "20150830", Region: "us-east-1", Service: "service"}
+	//nolint:gosec // G101: AWS's published example keys, not credentials.
 	cases := []struct {
 		name          string
 		method, url   string
@@ -281,8 +285,8 @@ func TestResignPresigned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	real := "realSecretAccessKeyrealSecretAccessKey00"
-	creds := sigv4.Credentials{AccessKeyID: "ASIAREAL", SessionToken: "tok", Key: sigv4.DeriveKey(real, scope), Scope: scope}
+	realSecret := "realSecretAccessKeyrealSecretAccessKey00"
+	creds := sigv4.Credentials{AccessKeyID: "ASIAREAL", SessionToken: "tok", Key: sigv4.DeriveKey(realSecret, scope), Scope: scope}
 	if err := sigv4.Resign(req, signed, encoding, sigv4.UnsignedPayload, creds, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +297,7 @@ func TestResignPresigned(t *testing.T) {
 	if req.URL.Query().Get(sigv4.QuerySecurityToken) != "tok" {
 		t.Fatalf("query = %s", req.URL.RawQuery)
 	}
-	if _, err := sigv4.Verify(req, resigned, real, sigv4.UnsignedPayload); err != nil {
+	if _, err := sigv4.Verify(req, resigned, realSecret, sigv4.UnsignedPayload); err != nil {
 		t.Fatalf("the real secret does not verify the new signature: %v", err)
 	}
 }

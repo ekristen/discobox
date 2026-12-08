@@ -45,6 +45,7 @@ func TestSecretCreateAWS(t *testing.T) {
 	}
 	value, _ := posted["value"].(map[string]any)
 	aws, _ := value["aws"].(map[string]any)
+	//nolint:gosec // G101: AWS's published example key, not a credential.
 	if aws["accessKeyId"] != "AKIAIOSFODNN7EXAMPLE" || aws["secretAccessKey"] != "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY" ||
 		aws["mode"] != "assume-role" || aws["durationSeconds"] != float64(900) || aws["roleArn"] != "arn:aws:iam::123456789012:role/discobox" {
 		t.Fatalf("posted aws value = %#v", aws)
