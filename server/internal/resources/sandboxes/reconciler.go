@@ -724,7 +724,11 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 		if err != nil {
 			return CreateOptions{}, fmt.Errorf("list sandbox secret assignments: %w", err)
 		}
-		opts.Sentinels, opts.SecretEnv, opts.RawSecrets = sentinelDelivery(assignments)
+		types, err := r.store.SecretTypes(ctx, sb.ProjectID, assignments)
+		if err != nil {
+			return CreateOptions{}, fmt.Errorf("list sandbox secret types: %w", err)
+		}
+		opts.Sentinels, opts.SecretEnv, opts.RawSecrets = sentinelDelivery(assignments, types)
 		if opts.SentinelGrants, err = r.store.SentinelGrants(ctx, sb, assignments, time.Now().UTC()); err != nil {
 			return CreateOptions{}, fmt.Errorf("list sentinel grants: %w", err)
 		}

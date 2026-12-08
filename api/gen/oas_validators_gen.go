@@ -1551,6 +1551,8 @@ func (s CreateSecretBodyType) Validate() error {
 		return nil
 	case "oauth":
 		return nil
+	case "aws":
+		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}
@@ -9263,6 +9265,24 @@ func (s *Secret) Validate() error {
 		})
 	}
 	if err := func() error {
+		if value, ok := s.AWS.Get(); ok {
+			if err := func() error {
+				if err := value.Validate(); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "aws",
+			Error: err,
+		})
+	}
+	if err := func() error {
 		if value, ok := s.RefreshCommand.Get(); ok {
 			if err := func() error {
 				if value == nil {
@@ -9372,6 +9392,74 @@ func (s *Secret) Validate() error {
 		return &validate.Error{Fields: failures}
 	}
 	return nil
+}
+
+func (s *SecretAWS) Validate() error {
+	if s == nil {
+		return validate.ErrNilPointer
+	}
+
+	var failures []validate.FieldError
+	if err := func() error {
+		if err := s.Mode.Validate(); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "mode",
+			Error: err,
+		})
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+	return nil
+}
+
+func (s SecretAWSMode) Validate() error {
+	switch s {
+	case "assume-role":
+		return nil
+	case "static":
+		return nil
+	default:
+		return errors.Errorf("invalid value: %v", s)
+	}
+}
+
+func (s *SecretAWSValue) Validate() error {
+	if s == nil {
+		return validate.ErrNilPointer
+	}
+
+	var failures []validate.FieldError
+	if err := func() error {
+		if err := s.Mode.Validate(); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "mode",
+			Error: err,
+		})
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+	return nil
+}
+
+func (s SecretAWSValueMode) Validate() error {
+	switch s {
+	case "assume-role":
+		return nil
+	case "static":
+		return nil
+	default:
+		return errors.Errorf("invalid value: %v", s)
+	}
 }
 
 func (s *SecretBinding) Validate() error {
@@ -9912,6 +10000,8 @@ func (s SecretRejectionSecretType) Validate() error {
 	case "token":
 		return nil
 	case "oauth":
+		return nil
+	case "aws":
 		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
@@ -10763,6 +10853,8 @@ func (s SecretType) Validate() error {
 		return nil
 	case "oauth":
 		return nil
+	case "aws":
+		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}
@@ -10774,6 +10866,24 @@ func (s *SecretValue) Validate() error {
 	}
 
 	var failures []validate.FieldError
+	if err := func() error {
+		if value, ok := s.AWS.Get(); ok {
+			if err := func() error {
+				if err := value.Validate(); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "aws",
+			Error: err,
+		})
+	}
 	if err := func() error {
 		if value, ok := s.Scopes.Get(); ok {
 			if err := func() error {

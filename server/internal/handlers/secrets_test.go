@@ -259,7 +259,7 @@ func TestResolveSandboxSecretNamesTheSecret(t *testing.T) {
 	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
 		Type: auth.PrincipalTypePool, PoolID: "pool-1", Scopes: []string{poolauth.ScopeSecretResolve},
 	})
-	res, err := h.ResolveSandboxSecret(ctx, &serverapi.ResolveSandboxSecretBody{SandboxId: "sb-1", Sentinel: "SENT", Host: "api.example.com"}, serverapi.ResolveSandboxSecretParams{PoolId: "pool-1"})
+	res, err := h.ResolveSandboxSecret(ctx, &serverapi.ResolveSandboxSecretBody{SandboxId: "sb-1", Sentinel: "SENT", Host: "api.example.com"}, serverapi.ResolveSandboxSecretParams{PoolId: "pool-1"}, nil)
 	if err != nil {
 		t.Fatalf("ResolveSandboxSecret() error = %v", err)
 	}

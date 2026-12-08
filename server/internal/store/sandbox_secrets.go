@@ -284,6 +284,27 @@ func (s *Store) SecretMetadata(ctx context.Context, projectID string, assignment
 	return out, nil
 }
 
+// SecretTypes is the type of each secret the assignments deliver, by secret
+// ID: what says an aws secret's row brings the variables beside its own
+// (ADR 26-12-04-798 §2). A secret that is gone is left out.
+func (s *Store) SecretTypes(ctx context.Context, projectID string, assignments []model.SandboxSecret) (map[string]string, error) {
+	out := map[string]string{}
+	for _, assignment := range assignments {
+		if _, ok := out[assignment.SecretID]; ok {
+			continue
+		}
+		secret, err := s.GetSecret(ctx, projectID, assignment.SecretID)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[assignment.SecretID] = secret.Type
+	}
+	return out, nil
+}
+
 // SentinelGrantsFor are the grants one row's sentinel is held to, as
 // SentinelGrants reads them: what a resolve of it checks.
 func (s *Store) SentinelGrantsFor(ctx context.Context, sandbox *model.Sandbox, assignment *model.SandboxSecret, now time.Time) ([]secretroute.Grant, error) {

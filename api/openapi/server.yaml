@@ -4646,10 +4646,47 @@ components:
                 host:
                     description: Destination host of the outbound request.
                     type: string
+                scope:
+                    $ref: '#/components/schemas/SigV4Scope'
             required:
                 - sandboxId
                 - sentinel
                 - host
+            type: object
+        SigV4Scope:
+            additionalProperties: false
+            description: "The credential scope a request was signed for with an aws secret's access key ID sentinel: the day, region and service a signing key is asked for (ADR 26-12-04-798 §3). Set only to resolve such a sentinel, which is never swapped."
+            properties:
+                date:
+                    description: UTC day, YYYYMMDD
+                    type: string
+                region:
+                    description: AWS region, or a provider's own (auto for R2)
+                    type: string
+                service:
+                    description: Signing name of the service
+                    type: string
+            required:
+                - date
+                - region
+                - service
+            type: object
+        SigV4Credentials:
+            additionalProperties: false
+            description: What the pool's proxy signs a request again with for an aws secret (ADR 26-12-04-798 §3). Never the secret access key.
+            properties:
+                accessKeyId:
+                    description: The real access key ID
+                    type: string
+                sessionToken:
+                    description: The session's token; absent for a long-lived key
+                    type: string
+                signingKey:
+                    description: The key derived for the scope asked for, hex
+                    type: string
+            required:
+                - accessKeyId
+                - signingKey
             type: object
         SandboxCredential:
             additionalProperties: false
@@ -5409,6 +5446,8 @@ components:
                 valueGeneration:
                     description: "Names the value: it moves when the secret's value is replaced, and not when the control plane renews it. Present only when status is approved. The pool's proxy drops a held value whose generation is no longer the sentinel's, and names it in a report about the value (#1022)."
                     type: string
+                sigv4:
+                    $ref: '#/components/schemas/SigV4Credentials'
             required:
                 - status
             type: object
@@ -6311,6 +6350,7 @@ components:
                     enum:
                         - token
                         - oauth
+                        - aws
                     type: string
                 value:
                     $ref: '#/components/schemas/SecretValue'
@@ -6359,6 +6399,7 @@ components:
                     enum:
                         - token
                         - oauth
+                        - aws
                     type: string
                 host:
                     description: Destination host that refused the credential
@@ -6470,6 +6511,8 @@ components:
                     type: integer
                 oauth:
                     "$ref": '#/components/schemas/SecretOAuth'
+                aws:
+                    "$ref": '#/components/schemas/SecretAWS'
                 refreshCommand:
                     description: The command a person's client may run to produce a new value (ADR 26-09-25-122). Advice to the client; the server never runs it.
                     items:
@@ -6500,6 +6543,7 @@ components:
                     enum:
                         - token
                         - oauth
+                        - aws
                     type: string
                 updatedAt:
                     description: Last update timestamp
@@ -7006,6 +7050,8 @@ components:
             additionalProperties: false
             description: A credential value. One opaque string, plus what an OAuth credential needs to be refreshed. Write-only -- no response ever carries it.
             properties:
+                aws:
+                    $ref: '#/components/schemas/SecretAWSValue'
                 accessTokenExpiresAt:
                     description: When the access token goes stale, unix milliseconds. 0 or absent means unknown, and the credential is then refreshed only when an upstream rejects it.
                     format: int64
@@ -7039,6 +7085,75 @@ components:
                 tokenUrl:
                     description: Where the refresh token is exchanged for a new access token (type=oauth)
                     type: string
+            type: object
+        SecretAWSValue:
+            additionalProperties: false
+            description: "An aws secret's source credential and how it signs (type=aws, ADR 26-12-04-798 §1). The secret access key never leaves the server: the pool is handed keys derived per day, region and service."
+            properties:
+                accessKeyId:
+                    description: The source access key ID
+                    type: string
+                secretAccessKey:
+                    description: The source secret access key. Never returned.
+                    type: string
+                mode:
+                    description: "assume-role mints a session per discobox from roleArn; static signs with the key itself, for S3-compatible stores and long-lived IAM user keys."
+                    enum:
+                        - assume-role
+                        - static
+                    type: string
+                roleArn:
+                    description: The role assumed (mode=assume-role)
+                    type: string
+                externalId:
+                    description: The role's external ID, when its trust policy asks for one (mode=assume-role)
+                    type: string
+                sessionPolicy:
+                    description: An inline session policy, JSON, which can only narrow the role (mode=assume-role)
+                    type: string
+                durationSeconds:
+                    description: How long a session lasts, 900 to 3600; 0 is 3600 (mode=assume-role)
+                    format: int64
+                    type: integer
+                stsRegion:
+                    description: The region whose STS endpoint mints sessions; empty is us-east-1 (mode=assume-role)
+                    type: string
+            required:
+                - accessKeyId
+                - secretAccessKey
+                - mode
+            type: object
+        SecretAWS:
+            additionalProperties: false
+            description: What an aws credential is, without being it. Never the secret access key.
+            properties:
+                mode:
+                    description: How it signs
+                    enum:
+                        - assume-role
+                        - static
+                    type: string
+                accessKeyIdSuffix:
+                    description: The source access key ID's last four characters
+                    type: string
+                roleArn:
+                    description: The role assumed
+                    type: string
+                externalId:
+                    description: Whether the role is assumed with an external ID
+                    type: boolean
+                sessionPolicy:
+                    description: Whether sessions carry an inline session policy
+                    type: boolean
+                durationSeconds:
+                    description: How long a session lasts
+                    format: int64
+                    type: integer
+                stsRegion:
+                    description: The region whose STS endpoint mints sessions
+                    type: string
+            required:
+                - mode
             type: object
         SecretOAuth:
             additionalProperties: false

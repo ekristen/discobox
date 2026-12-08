@@ -1789,6 +1789,17 @@ const (
 	// token expiry ride alongside it and never leave the control plane. The
 	// server refreshes the access token on resolve when it is near expiry.
 	SecretTypeOAuth = "oauth"
+	// SecretTypeAWS is AWS credentials the pool proxy signs with (ADR
+	// 26-12-04-798): SecretValue.AWS holds the source key, which never leaves
+	// the server. A resolve answers a key derived for one day, region and
+	// service, and the proxy signs again what the sandbox signed with its
+	// sentinels.
+	SecretTypeAWS = "aws"
+
+	// AWSModeAssumeRole and AWSModeStatic are how an aws secret signs: with a
+	// session assumed per discobox, or with its key itself.
+	AWSModeAssumeRole = "assume-role"
+	AWSModeStatic     = "static"
 
 	SecretRequestStatusPending  = "pending"
 	SecretRequestStatusApproved = "approved"
@@ -1886,7 +1897,7 @@ type Secret struct {
 	// Name is what a person, a request and a binding name the secret by, so
 	// it is unique in its project.
 	Name      string `gorm:"column:name;not null;type:text;uniqueIndex:idx_secret_project_name,priority:2" json:"name" doc:"Secret name"`
-	Type      string `gorm:"column:type;not null;type:text" json:"type" doc:"Secret type" enum:"token,oauth"`
+	Type      string `gorm:"column:type;not null;type:text" json:"type" doc:"Secret type" enum:"token,oauth,aws"`
 	Anonymous bool   `gorm:"column:anonymous;not null;default:false" json:"anonymous,omitempty" doc:"Sandbox-managed secret created from an inline value; referenced only by ID"`
 	Format    string `gorm:"column:format;not null;type:text;default:''" json:"format,omitempty" doc:"Generative format template describing the credential shape; used to mint sentinel placeholders"`
 	// FormatSet says Format was written by a person rather than read from the
@@ -1902,6 +1913,9 @@ type Secret struct {
 	// they were captured with it; this is filled in on read, so a caller can
 	// see what a credential is good for without the credential.
 	OAuth *SecretOAuth `gorm:"-" json:"oauth,omitempty" doc:"What an OAuth credential is; never the tokens themselves"`
+	// AWS is what an aws credential is, without being it, filled in on read
+	// as OAuth is.
+	AWS *SecretAWS `gorm:"-" json:"aws,omitempty" doc:"What an AWS credential is; never the secret access key"`
 	// MaxBindingTTL is the longest a binding of this credential may last, and
 	// the lifetime a binding takes when nobody names one. It is a ceiling
 	// rather than a suggestion: a longer binding, or one that never lapses, is
@@ -2110,6 +2124,30 @@ type SecretOAuth struct {
 	Refreshable          bool     `json:"refreshable,omitempty" doc:"Whether it carries what it needs to renew itself"`
 }
 
+// SecretAWS is what an aws credential is, without being it.
+type SecretAWS struct {
+	Mode              string `json:"mode" doc:"How it signs" enum:"assume-role,static"`
+	AccessKeyIDSuffix string `json:"accessKeyIdSuffix,omitempty" doc:"The source access key ID's last four characters"`
+	RoleARN           string `json:"roleArn,omitempty" doc:"The role assumed"`
+	ExternalID        bool   `json:"externalId,omitempty" doc:"Whether the role is assumed with an external ID"`
+	SessionPolicy     bool   `json:"sessionPolicy,omitempty" doc:"Whether sessions carry an inline session policy"`
+	DurationSeconds   int64  `json:"durationSeconds,omitempty" doc:"How long a session lasts"`
+	STSRegion         string `json:"stsRegion,omitempty" doc:"The region whose STS endpoint mints sessions"`
+}
+
+// SecretAWSValue is an aws secret's sealed value: the source key and how it
+// signs (ADR 26-12-04-798 §1).
+type SecretAWSValue struct {
+	AccessKeyID     string `json:"accessKeyId"`
+	SecretAccessKey string `json:"secretAccessKey"`
+	Mode            string `json:"mode" enum:"assume-role,static"`
+	RoleARN         string `json:"roleArn,omitempty"`
+	ExternalID      string `json:"externalId,omitempty"`
+	SessionPolicy   string `json:"sessionPolicy,omitempty"`
+	DurationSeconds int64  `json:"durationSeconds,omitempty"`
+	STSRegion       string `json:"stsRegion,omitempty"`
+}
+
 // SecretValue holds the type-specific plaintext credential fields.
 // Only fields relevant to the secret type will be populated.
 type SecretValue struct {
@@ -2150,6 +2188,9 @@ type SecretValue struct {
 	// the same grant, not a new grant.
 	Scopes           []string `json:"scopes,omitempty"`
 	SubscriptionType string   `json:"subscriptionType,omitempty"`
+	// AWS is an aws secret's source credential (SecretTypeAWS). Token is
+	// empty for one: nothing is swapped.
+	AWS *SecretAWSValue `json:"aws,omitempty"`
 }
 
 // SecretRequest is a sandbox asking for a binding (ADR 26-10-27-880 §1): the
@@ -2477,10 +2518,22 @@ type SandboxSecretResolution struct {
 	Revision int64
 	// ValueGeneration is the value's (Secret.ValueGeneration).
 	ValueGeneration string
+	// SigV4 is an aws secret's answer in place of Value (ADR 26-12-04-798
+	// §3): never the secret access key.
+	SigV4 *SigV4Grant
 	// ReportScope is the rejection scope the sandbox's harness declares for
 	// the variable the sentinel is bound to, which the pool's proxy holds its
 	// reports to (ADR 26-10-13-595). Empty is every request.
 	ReportScope []HarnessSecretRejectionRule
+}
+
+// SigV4Grant is what a pool signs a request again with for an aws secret: the
+// real access key ID, a session's token, and the key derived for the scope it
+// asked for.
+type SigV4Grant struct {
+	AccessKeyID  string
+	SessionToken string
+	SigningKey   []byte
 }
 
 // SandboxSkills are the skills a sandbox was created with
@@ -2596,7 +2649,7 @@ type SecretRejection struct {
 	// column — the answer belongs to the secret and its bindings, and a copy
 	// here would be a second writer of it.
 	SecretName        string `gorm:"-" json:"secretName,omitempty" doc:"Name of the refused secret"`
-	SecretType        string `gorm:"-" json:"secretType,omitempty" doc:"Type of the refused secret" enum:"token,oauth"`
+	SecretType        string `gorm:"-" json:"secretType,omitempty" doc:"Type of the refused secret" enum:"token,oauth,aws"`
 	EnvName           string `gorm:"-" json:"envName,omitempty" doc:"Environment variable the credential is delivered in, when one names it"`
 	HarnessConfigID   string `gorm:"-" json:"harnessConfigId,omitempty" doc:"Harness config whose saved harness changes own this credential, when one does"`
 	HarnessConfigName string `gorm:"-" json:"harnessConfigName,omitempty" doc:"Display name of that harness config"`

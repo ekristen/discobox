@@ -21,6 +21,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretformat"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"github.com/discobox-ai/discobox/pkg/sigv4"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -54,6 +55,9 @@ type Service struct {
 	// holders marks the sentinel delivery of the discoboxes a change reaches,
 	// in the transaction that makes it, so each is sent the result.
 	holders SecretHolders
+	// awsSessions are the sessions aws secrets assumed, per discobox
+	// (ADR 26-12-04-798 §4).
+	awsSessions awsSessions
 }
 
 // SecretHolders marks the sentinel delivery of discoboxes for reconcile,
@@ -128,6 +132,7 @@ func (s *Service) ListSecrets(ctx context.Context, projectID string) ([]model.Se
 	}
 	for i := range secrets {
 		s.describeOAuth(ctx, &secrets[i])
+		s.describeAWS(ctx, &secrets[i])
 		describeStaleness(&secrets[i])
 		withholdRenewalFromSandbox(ctx, &secrets[i])
 	}
@@ -197,6 +202,9 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 	if err := checkTokenValue(secretType, input.Value); err != nil {
 		return nil, err
 	}
+	if err := checkAWSValue(secretType, input.Value); err != nil {
+		return nil, err
+	}
 	format, formatSet, err := sentinelFormat(input.Format, input.Value.Token.Or(""))
 	if err != nil {
 		return nil, err
@@ -204,6 +212,15 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 	allowRaw := input.AllowRaw.Or(false)
 	if err := guardAllowRaw(ctx, allowRaw); err != nil {
 		return nil, err
+	}
+	if secretType == model.SecretTypeAWS {
+		// Its sentinel is an access key ID, whose prefix says whether a
+		// session token comes with it; nothing else stands for one.
+		if formatSet || allowRaw {
+			return nil, apperrors.NewStatusError(http.StatusBadRequest, "an aws secret's sentinels are shaped like AWS credentials and it is never handed over raw: give it no format and no allowRaw")
+		}
+		aws, _ := input.Value.AWS.Get()
+		format, formatSet = awsFormat(string(aws.Mode)), true
 	}
 	sec := &model.Secret{
 		ProjectID:      projectID,
@@ -239,6 +256,7 @@ func (s *Service) GetSecret(ctx context.Context, projectID, secretID string) (*m
 		return nil, apperrors.NotFound(err, "secret not found")
 	}
 	s.describeOAuth(ctx, sec)
+	s.describeAWS(ctx, sec)
 	describeStaleness(sec)
 	withholdRenewalFromSandbox(ctx, sec)
 	return sec, nil
@@ -259,6 +277,9 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 				return apperrors.NewStatusError(http.StatusBadRequest, "secret name is required")
 			}
 			sec.Name = name
+		}
+		if sec.Type == model.SecretTypeAWS && (input.Format.IsSet() || input.AllowRaw.Or(false)) {
+			return apperrors.NewStatusError(http.StatusBadRequest, "an aws secret's sentinels are shaped like AWS credentials and it is never handed over raw")
 		}
 		if input.Format.IsSet() {
 			// The format is checked against the value it will stand for: the
@@ -307,6 +328,14 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 		if valueVal, ok := input.Value.Get(); ok {
 			if err := checkTokenValue(sec.Type, valueVal); err != nil {
 				return err
+			}
+			if err := checkAWSValue(sec.Type, valueVal); err != nil {
+				return err
+			}
+			if aws, ok := valueVal.AWS.Get(); ok && awsFormat(string(aws.Mode)) != sec.Format {
+				// The sentinels standing for it were minted for the other
+				// mode, and a session's come with a token a key's lack.
+				return apperrors.NewStatusError(http.StatusBadRequest, "an aws secret keeps its mode; make another secret to sign the other way")
 			}
 			valueBytes, err := marshalSecretValue(valueVal)
 			if err != nil {
@@ -1117,7 +1146,12 @@ func (s *Service) DenySecretRequest(ctx context.Context, projectID, requestID, m
 // value until the latest of the grants allowing the host lapses. Anything
 // else is refused: no request is opened, since a sentinel exists only because
 // a binding does.
-func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string) (*model.SandboxSecretResolution, error) {
+//
+// A sentinel of an aws secret is never swapped: it resolves only with the
+// scope of a request the sandbox signed with it, to a key derived for that
+// scope (ADR 26-12-04-798 §3). Another secret asked for with a scope answers
+// its value, which the proxy then refuses to sign with.
+func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string, scope *sigv4.Scope) (*model.SandboxSecretResolution, error) {
 	r, err := s.resolution(ctx, poolID, sandboxID, sentinel)
 	if err != nil {
 		return nil, err
@@ -1137,6 +1171,12 @@ func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, s
 		return deniedResolution(), nil
 	}
 	r.expiresAt = secretroute.LatestExpiry(allowing)
+	if r.secret.Type == model.SecretTypeAWS {
+		if scope == nil {
+			return deniedResolution(), nil
+		}
+		return s.resolveAWS(ctx, r, *scope)
+	}
 	out, err := s.handOut(ctx, r)
 	if err != nil {
 		return nil, err
@@ -1391,6 +1431,9 @@ func marshalSecretValue(val apigen.SecretValue) ([]byte, error) {
 	if scopes, ok := val.Scopes.Get(); ok {
 		mv.Scopes = scopes
 	}
+	if aws, ok := val.AWS.Get(); ok {
+		mv.AWS = awsValueFrom(aws)
+	}
 	//nolint:gosec // Secret values are intentionally marshaled before store encryption.
 	return json.Marshal(mv)
 }
@@ -1429,7 +1472,7 @@ func checkTokenValue(secretType string, val apigen.SecretValue) error {
 }
 
 func validSecretType(t string) bool {
-	return t == model.SecretTypeToken || t == model.SecretTypeOAuth
+	return t == model.SecretTypeToken || t == model.SecretTypeOAuth || t == model.SecretTypeAWS
 }
 
 // isGenerationConflict reports whether err is the store's optimistic-concurrency
