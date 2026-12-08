@@ -219,7 +219,13 @@ func checkBindingShape(binding *model.SecretBinding) error {
 // passes the value on raw (fitDelegation, checkRawParent). It refuses as
 // well a binding passing the value on raw (ADR 26-12-09-907 §1) that does
 // not delegate, or is of a secret that does not allow raw.
+//
+// It also holds a binding of an aws secret to its shape (checkAWSBinding),
+// since every door that writes a binding asks it of the binding's secret.
 func checkRawBinding(binding *model.SecretBinding, secret *model.Secret) error {
+	if err := checkAWSBinding(binding, secret); err != nil {
+		return err
+	}
 	if binding.DelegateRaw {
 		switch {
 		case !binding.Delegate:

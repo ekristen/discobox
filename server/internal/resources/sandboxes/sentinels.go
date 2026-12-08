@@ -103,8 +103,12 @@ func readSentinelSend(ctx context.Context, st *store.Store, sb *model.Sandbox) (
 	if err != nil {
 		return sentinelSend{}, fmt.Errorf("list sandbox secret assignments: %w", err)
 	}
+	types, err := st.SecretTypes(ctx, sb.ProjectID, assignments)
+	if err != nil {
+		return sentinelSend{}, fmt.Errorf("list sandbox secret types: %w", err)
+	}
 	var send sentinelSend
-	send.Sentinels, send.SecretEnv, send.RawSecrets = sentinelDelivery(assignments)
+	send.Sentinels, send.SecretEnv, send.RawSecrets = sentinelDelivery(assignments, types)
 	now := time.Now().UTC()
 	if send.Grants, err = st.SentinelGrants(ctx, sb, assignments, now); err != nil {
 		return sentinelSend{}, fmt.Errorf("list sentinel grants: %w", err)
