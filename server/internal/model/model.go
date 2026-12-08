@@ -23,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/internal/originkey"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -158,8 +159,8 @@ var (
 	}
 )
 
-// SandboxUpgradesAutomatically reports whether a project's stopped sandboxes
-// are moved onto their harness config's bundle when it changes (ADR 0082).
+// SandboxUpgradesAutomatically reports whether a project permits
+// unattended sandbox re-pins.
 //
 // Empty is automatic, which is what makes the default a server-side answer the
 // project follows rather than a value copied into every row at create.
@@ -377,6 +378,12 @@ type HarnessConfig struct {
 	// API's config. A row from before them holds none until a snapshot
 	// writes them.
 	harness.Presentation `gorm:"embedded;embeddedPrefix:presentation_"`
+	// HookEvents are the hook events the registered bundle declares its
+	// wiring publishes, each with its canonical name (ADR 26-12-01-879 §2).
+	// nil (a NULL column) is undeclared — a bundle that names none, or a
+	// config snapshotted before the field — and an empty list a harness that
+	// publishes no hook, so the JSON tag keeps both: no omitempty.
+	HookEvents []HarnessHookEvent `gorm:"column:hook_events;type:text;serializer:json" json:"hookEvents" doc:"Hook events the registered bundle declares it publishes, snapshotted from its label."`
 	// Egress is the harness level a person set (ADR 26-10-01-032). It is kept
 	// apart from ImageEgressHosts so registering a new bundle replaces what the
 	// bundle declares and leaves what a person chose alone.
@@ -418,6 +425,7 @@ func (a *HarnessConfig) InheritBundle(parent *HarnessConfig) {
 	a.Volumes, a.AdditionalGroups = parent.Volumes, parent.AdditionalGroups
 	a.SaveBack, a.ImageEgressHosts = parent.SaveBack, parent.ImageEgressHosts
 	a.Presentation = parent.Presentation
+	a.HookEvents = parent.HookEvents
 }
 
 func (HarnessConfig) TableName() string { return "harness_configs" }
@@ -431,6 +439,14 @@ func (a *HarnessConfig) BeforeCreate(_ *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// HarnessHookEvent is one hook event a harness's wiring publishes: the name
+// its harness publishes it under, and Claude Code's name for it where there is
+// one (ADR 0146). A wait matches a hook by either.
+type HarnessHookEvent struct {
+	Name          string `json:"name" doc:"The event's name, as the harness publishes it"`
+	CanonicalName string `json:"canonicalName,omitempty" doc:"Claude Code's name for the event, absent when it has none"`
 }
 
 // HarnessConfigFile is a file to write into a harness's home directory when the
@@ -470,6 +486,10 @@ type HarnessConfigSecret struct {
 type HarnessSecretRejectionRule struct {
 	Host  string   `json:"host" doc:"Host that answers for the credential, with the hosts beneath it"`
 	Paths []string `json:"paths,omitempty" doc:"Path prefixes on a segment boundary; empty is every path on the host"`
+	// Statuses are those besides 401 that refuse the credential on a request
+	// the rule covers (ADR 26-12-01-379 §1). A config stored before them reads
+	// as a 401 alone, which is also what its image declared then.
+	Statuses []int `json:"statuses,omitempty" doc:"Statuses besides 401 that mean the upstream refused the credential on a request this rule covers; empty is a 401 alone"`
 }
 
 // GitSource describes a Git source to materialize into a sandbox.
@@ -655,6 +675,13 @@ type PoolManifest struct {
 	// the pool's agent is told it in its bootstrap, so a change places the
 	// pool's host again.
 	DisableAgentEndpointTLS bool `gorm:"column:disable_agent_endpoint_tls;not null;default:false" json:"disableAgentEndpointTls" doc:"Reach the pool's sandboxes' agents over plain HTTP instead of TLS the pool's CA issues. Off for a pool made now; on for every pool made before TLS was the default. A change reaches a sandbox when its box is next made - a VM sandbox at its next start, a container when it is replaced."`
+	// Profiling has the pool's agent, proxy and BuildKit mediator each serve
+	// Go's pprof endpoints on the pool's loopback, which an admin fetches
+	// through the pool's agent (ADR 26-11-24-418 §§2–3). It is in the
+	// manifest for DisableAgentEndpointTLS's reason: the agent is told it in
+	// its bootstrap, so a change places the pool's host again. A pool made
+	// before the column has it off.
+	Profiling bool `gorm:"column:profiling;not null;default:false" json:"profiling" doc:"Whether the pool's agent, proxy and BuildKit mediator each serve Go's pprof profiles on the pool's own loopback, which an admin fetches through the pool's agent. Off unless set."`
 	// SandboxOS is the operating system the pool's sandboxes run, which the
 	// pool names when it is created and never changes (ADR 26-11-11-963 §1):
 	// linux by default, darwin only where the provider's driver boots it. The
@@ -798,6 +825,11 @@ type Pool struct {
 	// agent has not declared it is sent none: its decoder refuses a field it
 	// does not know.
 	SentinelGenerations bool `gorm:"column:sentinel_generations;not null;default:false" json:"-"`
+	// SecretMetadata is whether the pool's agent takes each secret-bound
+	// variable's recorded scopes and plan (ADR 26-12-03-730), declared on
+	// every status report. A pool whose agent has not declared it is sent
+	// none: its decoder refuses a field it does not know.
+	SecretMetadata bool `gorm:"column:secret_metadata;not null;default:false" json:"-"`
 	// SentinelBodyPlaces is whether the pool's agent takes a sentinel route's
 	// body block and its proxy swaps a sentinel at the places it names
 	// (#1012), declared on every status report. A pool whose agent has not
@@ -829,16 +861,32 @@ type Pool struct {
 	// without them: it would hold a route naming one as one it cannot read,
 	// dropping it or, blocked, refusing the list it is in, and it swaps
 	// nothing in a form, so leaving form places out only narrows.
-	SentinelFormPlaces    bool    `gorm:"column:sentinel_form_places;not null;default:false" json:"-"`
-	PublicKey             string  `gorm:"column:public_key;type:text" json:"publicKey,omitempty" doc:"Pool agent public key"`
-	KeyType               string  `gorm:"column:key_type;type:text;default:'ed25519'" json:"keyType,omitempty" doc:"Pool agent key type"`
-	Ready                 bool    `gorm:"column:ready;not null;default:false" json:"ready" doc:"Whether the pool host is alive and healthy"`
-	Schedulable           bool    `gorm:"column:schedulable;not null;default:false" json:"schedulable" doc:"Whether the pool accepts new sandboxes"`
-	Degraded              bool    `gorm:"column:degraded;not null;default:false" json:"degraded" doc:"Whether the pool should be used only as fallback capacity"`
-	AvailableCPUVCPUs     float64 `gorm:"column:available_cpu_vcpus;not null;default:0" json:"availableCpuVcpus" doc:"Agent-reported available CPU capacity in vCPUs"`
-	AvailableMemoryBytes  int64   `gorm:"column:available_memory_bytes;not null;default:0" json:"availableMemoryBytes" doc:"Agent-reported available memory capacity in bytes"`
-	AvailableStorageBytes int64   `gorm:"column:available_storage_bytes;not null;default:0" json:"availableStorageBytes" doc:"Agent-reported available storage capacity in bytes"`
-	Conditions            RawJSON `gorm:"column:conditions;type:text" json:"conditions,omitempty" doc:"Agent-reported condition details, for display. One is read: host, which says whether the pool's host can write its own disk, {status: ready} or {status: failed, reason, since}; a failure that lasts has the pool restarted"`
+	SentinelFormPlaces bool `gorm:"column:sentinel_form_places;not null;default:false" json:"-"`
+	// WakeStarts is whether the pool's agent takes a scheduled wake's start
+	// with the wake's time (wakeAt) and tells the sandbox it boots or thaws
+	// which wake the start was for (ADR 26-12-05-903 §1), declared on every
+	// status report. A pool whose agent has not declared it is sent its wake
+	// starts without the time, which its decoder would refuse, and its
+	// sandboxes judge a wake due by their own clock alone, as before.
+	WakeStarts  bool   `gorm:"column:wake_starts;not null;default:false" json:"-"`
+	PublicKey   string `gorm:"column:public_key;type:text" json:"publicKey,omitempty" doc:"Pool agent public key"`
+	KeyType     string `gorm:"column:key_type;type:text;default:'ed25519'" json:"keyType,omitempty" doc:"Pool agent key type"`
+	Ready       bool   `gorm:"column:ready;not null;default:false" json:"ready" doc:"Whether the pool host is alive and healthy"`
+	Schedulable bool   `gorm:"column:schedulable;not null;default:false" json:"schedulable" doc:"Whether the pool accepts new sandboxes"`
+	// HealthConditions is what the agent checked of its own host as of its
+	// last report, one typed condition per check (ADR 26-11-26-003): `disk`
+	// (a hold) and `host` (a failure the reconciler repairs, ADR
+	// 26-12-01-798 §5). The agent derives Schedulable from them; the server
+	// never does. Each heartbeat rewrites them. Stored ones outlive an agent
+	// that stops reporting, so they are read only on a ready pool in
+	// service: placement's heldUnschedulable, and services.PoolToAPI, which
+	// masks them as it masks Schedulable. The repair reads HostFailure.
+	HealthConditions      []poolhealth.Condition `gorm:"column:health_conditions;type:text;serializer:json" json:"healthConditions,omitempty" doc:"What the pool's agent checked of its own host as of its last report"`
+	Degraded              bool                   `gorm:"column:degraded;not null;default:false" json:"degraded" doc:"Whether the pool should be used only as fallback capacity"`
+	AvailableCPUVCPUs     float64                `gorm:"column:available_cpu_vcpus;not null;default:0" json:"availableCpuVcpus" doc:"Agent-reported available CPU capacity in vCPUs"`
+	AvailableMemoryBytes  int64                  `gorm:"column:available_memory_bytes;not null;default:0" json:"availableMemoryBytes" doc:"Agent-reported available memory capacity in bytes"`
+	AvailableStorageBytes int64                  `gorm:"column:available_storage_bytes;not null;default:0" json:"availableStorageBytes" doc:"Agent-reported available storage capacity in bytes"`
+	Conditions            RawJSON                `gorm:"column:conditions;type:text" json:"conditions,omitempty" doc:"Agent-reported diagnostic details, including the sandboxEdge credential verdict. What the agent checked of its host is healthConditions"`
 	// ProvisionProgress is what the provider driver is doing to bring this host
 	// up, for a client whose sandbox is waiting for a pool to take it. Unlike
 	// Conditions it is not agent-reported: the phases it names — fetching a VM
@@ -866,7 +914,12 @@ type Pool struct {
 	// its provider writes with its record of the machine (ADR 26-11-23-445
 	// §8), so a size asked since shows as waiting rather than in force. Nil
 	// is no machine of its own, or one made at its driver's default.
-	PoolMachineSize   *PoolMachineSize `gorm:"column:pool_machine_size;type:text;serializer:json" json:"poolMachineSize,omitempty" doc:"The size the pool's own machine was made at. Absent where it has none, or one made at the provider's default."`
+	PoolMachineSize *PoolMachineSize `gorm:"column:pool_machine_size;type:text;serializer:json" json:"poolMachineSize,omitempty" doc:"The size the pool's own machine was made at. Absent where it has none, or one made at the provider's default."`
+	// LastRestart is the last repair that stopped the host the pool's boxes
+	// run in (ADR 26-12-02-200 §2), written by the pool reconciler through
+	// Store.RecordPoolRestart alone. The next such repair replaces it and
+	// nothing else clears it: it is history, not the pool's state.
+	LastRestart       *PoolRestart `gorm:"column:last_restart;type:text;serializer:json" json:"lastRestart,omitempty" doc:"The last restart of the pool's host that stopped its boxes. Kept until the next one."`
 	ResourceLifecycle `gorm:"embedded"`
 	RegisteredAt      *time.Time `gorm:"column:registered_at" json:"registeredAt,omitempty" doc:"Registration timestamp" format:"date-time"`
 	LastSeenAt        *time.Time `gorm:"column:last_seen_at;index" json:"lastSeenAt,omitempty" doc:"Last heartbeat timestamp" format:"date-time"`
@@ -896,6 +949,29 @@ type Pool struct {
 }
 
 func (Pool) TableName() string { return "pools" }
+
+// PoolRestart is a repair that stopped the host a pool's boxes run in
+// (ADR 26-12-02-200 §2): when it began, why, and the boxes it stopped.
+type PoolRestart struct {
+	At time.Time `json:"at" doc:"When the restart began" format:"date-time"`
+	// Reason is the reconciler's reason for repairing, then the provider's
+	// cause for stopping the host.
+	Reason string `json:"reason" doc:"Why the pool's host was restarted"`
+	// SandboxIDs are the pool's boxes that read starting, running, stopping
+	// or suspended when it began.
+	SandboxIDs []string `json:"sandboxIds" doc:"The discoboxes the restart stopped"`
+}
+
+// SandboxPoolRestart is a pool restart that stopped this sandbox
+// (ADR 26-12-02-200 §3, as amended): the pool's record's at, and as reason
+// only the provider's cause (sandbox.HostStopped). The pool's reason
+// carries the reconciler's, which is pool error text, and a sandbox's record
+// reaches every box of its project that may call the API, through its read
+// and the event stream, where pool errors are not sent (ADR 26-11-23-743 §2).
+type SandboxPoolRestart struct {
+	At     time.Time `json:"at" format:"date-time"`
+	Reason string    `json:"reason"`
+}
 
 func (p *Pool) BeforeCreate(_ *gorm.DB) error {
 	if p.ID == "" {
@@ -1009,7 +1085,13 @@ type SandboxManifest struct {
 	// and part of the fingerprint. Omitted when empty, which keeps the
 	// fingerprint of every sandbox created without them what it was before
 	// they existed (ADR 26-10-09-395 §2).
-	Skills sandboxconfig.Skills `gorm:"column:skills;type:text;serializer:json" json:"skills,omitempty" doc:"Skills installed into the harness's skill directories on the sandbox's first launch"`
+	//
+	// They are kept in a row of their own, SandboxSkills, not in the
+	// sandbox's: a sandbox's row is written many times a minute, and SQLite
+	// rewrites all of a record that changes size, skills included
+	// (ADR 26-12-02-624 §1). The store fills this field on a read of one
+	// sandbox that has skills, and leaves it empty on a listing.
+	Skills sandboxconfig.Skills `gorm:"-" json:"skills,omitempty" doc:"Skills installed into the harness's skill directories on the sandbox's first launch"`
 	// SkillsSources are spec for the same reason, and omitted when empty for
 	// the same reason (ADR 26-10-14-294 §2).
 	SkillsSources []SkillsSource `gorm:"column:skills_sources;type:text;serializer:json" json:"skillsSources,omitempty" doc:"Directories of skills sources whose skills are linked into the harness's skill directories on the sandbox's first launch, in order"`
@@ -1211,7 +1293,18 @@ type SandboxHarnessChange struct {
 }
 
 // Sandbox is the managed runtime/session unit.
+const (
+	// SandboxPinsStale records an available upgrade at rest. A transition
+	// from live to stopped makes the upgrade check due.
+	SandboxPinsStale      = "stale"
+	SandboxPinsUpgradeDue = "due"
+)
+
 type Sandbox struct {
+	// PinRefresh is internal admission metadata. It does not affect the spec
+	// fingerprint, the runtime, or the computed availability of an upgrade.
+	PinRefresh string `gorm:"not null;default:''" json:"-"`
+
 	// UpgradeGeneration identifies a re-pin; prior success is recorded independently.
 	UpgradeGeneration    int64 `gorm:"not null;default:0" json:"-"`
 	LastSuccessfulCreate int64 `gorm:"not null;default:0" json:"-"`
@@ -1246,11 +1339,11 @@ type Sandbox struct {
 	// was created with, which is what seeds that file.
 	Description     *string `gorm:"type:text" json:"description,omitempty" doc:"The sandbox's description as it last reported it, or the one it was created with until it has"`
 	SandboxManifest `gorm:"embedded"`
-	// SkillNames are the names of the manifest's Skills, written beside them
-	// when the row is inserted and never after (skills are fixed at create).
-	// Listings read these instead of the skills, which they leave unloaded:
-	// up to a megabyte a sandbox is too much to hydrate for a name
-	// (ADR 26-10-09-395 §2). Outside the manifest, so no fingerprint moves.
+	// SkillNames are the names of the manifest's Skills, written when the
+	// row is inserted and never after (skills are fixed at create).
+	// Ordinary reads expose the names without the bodies. A manifest read
+	// that requests skill bodies loads the SandboxSkills row when these
+	// name any. Outside the manifest, so the names do not affect its fingerprint.
 	SkillNames        []string `gorm:"column:skill_names;type:text;serializer:json" json:"skillNames,omitempty" doc:"Names of the skills the sandbox was created with"`
 	ResourceLifecycle `gorm:"embedded"`
 	// Egress is the discobox's own level of its egress policy
@@ -1307,6 +1400,20 @@ type Sandbox struct {
 	// it is never the reason for a later stop. Read it through
 	// CurrentPowerDown, which answers only while the sandbox is down.
 	PowerDown *SandboxPowerDown `gorm:"column:power_down;type:text;serializer:json" json:"-"`
+	// DeleteError is why the last attempt to remove a sandbox being deleted
+	// failed, and DeleteErrorAt when it was made (ADR 26-12-05-146 §1). A purge
+	// is never settled, so ErrorMessage stays empty while it retries; this is
+	// what says why it has not finished. Only store.RecordSandboxDeleteError
+	// writes them, and nothing clears them: a delete is terminal intent, and
+	// the row goes once a removal succeeds.
+	DeleteError   *string    `gorm:"column:delete_error;type:text" json:"-"`
+	DeleteErrorAt *time.Time `gorm:"column:delete_error_at" json:"-"`
+	// PoolRestart is the pool restart that stopped this sandbox, when one did
+	// (ADR 26-12-02-200 §3). Store.RecordPoolRestart writes it, the next
+	// restart replaces it, and the first state report after it that observes
+	// the sandbox running clears it. It is a record, not a state: the
+	// sandbox is stopped because its container is.
+	PoolRestart *SandboxPoolRestart `gorm:"column:pool_restart;type:text;serializer:json" json:"-"`
 	// AutomaticRepair is the last repair nobody typed: the one recorded when an
 	// action found this sandbox failed with no container (ADR 26-10-12-711).
 	// Its generation is what bounds automatic repair to one. A sandbox that
@@ -1422,13 +1529,16 @@ const (
 	SandboxPowerDownIdle  = "idle"
 	SandboxPowerDownSleep = "sleep"
 	SandboxPowerDownExit  = "exit"
+	// SandboxPowerDownBlocked is idle while waiting on a person
+	// (ADR 26-12-02-054).
+	SandboxPowerDownBlocked = "blocked"
 )
 
 // SandboxPowerDown is a power-down the sandbox asked for and the runtime
 // confirmed: idle for its pool's idle timeout, asleep at an agent's request,
-// or its primary terminal's shell exited.
+// its primary terminal's shell exited, or idle while waiting on a person.
 type SandboxPowerDown struct {
-	Reason string    `json:"reason" enum:"idle,sleep,exit"`
+	Reason string    `json:"reason" enum:"idle,sleep,exit,blocked"`
 	At     time.Time `json:"at"`
 }
 
@@ -1443,6 +1553,23 @@ func (s *Sandbox) CurrentPowerDown() *SandboxPowerDown {
 	switch s.RuntimeState {
 	case SandboxRuntimeStateStopping, SandboxRuntimeStateStopped, SandboxRuntimeStateSuspended:
 		return s.PowerDown
+	}
+	return nil
+}
+
+// CurrentPoolRestart is the pool restart the sandbox is down from: its
+// recorded one while it is present and stopping, stopped or suspended, and
+// nil otherwise (ADR 26-12-02-200 §3). The record says why the sandbox
+// stopped, so it is not reported of one a use is starting again, nor of one
+// archived since, whose pool no longer reports on it; the record itself stays
+// until a report observes the sandbox running.
+func (s *Sandbox) CurrentPoolRestart() *SandboxPoolRestart {
+	if s.PoolRestart == nil || s.DesiredState != DesiredStatePresent {
+		return nil
+	}
+	switch s.RuntimeState {
+	case SandboxRuntimeStateStopping, SandboxRuntimeStateStopped, SandboxRuntimeStateSuspended:
+		return s.PoolRestart
 	}
 	return nil
 }
@@ -2055,8 +2182,11 @@ type SecretRequest struct {
 	Status    string            `gorm:"column:status;not null;type:text;default:'pending';index:idx_secret_request_sandbox_status,priority:3" json:"status" doc:"Request status" enum:"pending,approved,denied"`
 	DecidedBy string            `gorm:"column:decided_by;not null;type:text;default:''" json:"decidedBy,omitempty" doc:"Who answered the request"`
 	DecidedAt *time.Time        `gorm:"column:decided_at" json:"decidedAt,omitempty" doc:"When it was answered" format:"date-time"`
-	CreatedAt time.Time         `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
-	UpdatedAt time.Time         `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
+	// Message is what the answerer said to the asking discobox with a denial
+	// (ADR 26-12-04-993): why, and what to do instead.
+	Message   string    `gorm:"column:message;not null;type:text;default:''" json:"message,omitempty" doc:"What the person who denied the request said to the discobox that asked: why, and what to do instead"`
+	CreatedAt time.Time `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
+	UpdatedAt time.Time `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 
 	Project *Project `gorm:"foreignKey:ProjectID" json:"-"`
 }
@@ -2353,6 +2483,21 @@ type SandboxSecretResolution struct {
 	ReportScope []HarnessSecretRejectionRule
 }
 
+// SandboxSkills are the skills a sandbox was created with
+// (SandboxManifest.Skills), one row a sandbox, and none for a sandbox created
+// without any. They are a row of their own because the sandbox's row is
+// written many times a minute and they never change: in it, SQLite would
+// rewrite them with every write (ADR 26-12-02-624 §1). The row is inserted
+// with its sandbox and deleted with it. It has no foreign key, since SQLite
+// rebuilds the sandboxes table for some schema changes, and a cascade would
+// empty this one.
+type SandboxSkills struct {
+	SandboxID string               `gorm:"primaryKey;column:sandbox_id;type:text"`
+	Skills    sandboxconfig.Skills `gorm:"column:skills;not null;type:text;serializer:json"`
+}
+
+func (SandboxSkills) TableName() string { return "sandbox_skills" }
+
 // SandboxInventory is what a sandbox's list reads last answered — its execs,
 // services, tools, and each terminal's visible screen — as its sandbox agent
 // posted it (ADR 26-10-11-657). The control plane answers those reads from it
@@ -2495,6 +2640,7 @@ func AllModels() []any {
 		&SecretBindingEvent{},
 		&SandboxSecret{},
 		&SandboxInventory{},
+		&SandboxSkills{},
 		&SandboxSuspendReceipt{},
 		&SSHKey{},
 		&ProjectSkillsSource{},

@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,11 +64,15 @@ func TestSandboxReconcileExecutorDelegatesToProvider(t *testing.T) {
 
 	sourceURL := mustParseURL(t, "https://example.com/repo.git")
 	poolID := createPoolForInstance(ctx, t, svc, projectID, providerInstance.ID)
+	// Declared as its agent would: a create naming no user waits for it.
+	if _, _, err := st.UpdatePoolStatus(ctx, poolID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
+		t.Fatal(err)
+	}
 	sb, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{
 		HarnessName: serverapi.NewOptString(bundleHarnessConfig(ctx, t, st, projectID)),
 		PoolId:      serverapi.NewOptString(poolID),
-		Config: serverapi.SandboxCreateConfig{
-			Name: "sandbox-1",
+		Config: serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{
+			Name: serverapi.NewOptString("sandbox-1"),
 			Source: serverapi.NewOptGitSource(serverapi.GitSource{
 				Kind: serverapi.GitSourceKindGit,
 				URL:  serverapi.NewOptURI(sourceURL),
@@ -75,7 +81,7 @@ func TestSandboxReconcileExecutorDelegatesToProvider(t *testing.T) {
 					Commit:  serverapi.NewOptString(parkedCommit),
 				}),
 			}),
-		},
+		}),
 	})
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
@@ -185,7 +191,7 @@ func TestCreateSandboxAcceptsUnknownPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	poolID := createPoolForInstance(ctx, t, svc, projectID, instance.ID)
-	if _, _, err := st.UpdatePoolStatus(ctx, poolID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := st.UpdatePoolStatus(ctx, poolID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.BeginPoolHealthChecks(ctx); err != nil {
@@ -193,7 +199,7 @@ func TestCreateSandboxAcceptsUnknownPool(t *testing.T) {
 	}
 	sb, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{
 		HarnessName: serverapi.NewOptString(harnessSlug), PoolId: serverapi.NewOptString(poolID),
-		Config: serverapi.SandboxCreateConfig{Name: "waiting-for-pool"},
+		Config: serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("waiting-for-pool")}),
 	})
 	if err != nil {
 		t.Fatalf("create rejected unknown pool: %v", err)
@@ -286,18 +292,18 @@ func TestServiceSandboxProviderCatalog(t *testing.T) {
 		t.Fatalf("statuses = %#v, want recording", statuses)
 	}
 	catalog := svc.ListSandboxProviderCatalog()
-	hasDigitalOcean := false
+	hasLibkrun := false
 	hasDocker := false
 	for _, item := range catalog {
 		switch item.ID {
-		case "digitalocean":
-			hasDigitalOcean = true
+		case "libkrun":
+			hasLibkrun = true
 		case "docker":
 			hasDocker = true
 		}
 	}
-	if !hasDigitalOcean || !hasDocker {
-		t.Fatalf("catalog = %#v, want digitalocean and docker", catalog)
+	if !hasLibkrun || !hasDocker {
+		t.Fatalf("catalog = %#v, want libkrun and docker", catalog)
 	}
 }
 
@@ -419,6 +425,57 @@ func TestInitializeDefaultsInstallsDefaultProviderOnce(t *testing.T) {
 	}
 	if runtime.GOOS == "linux" && len(warnings) != 1 {
 		t.Fatalf("warnings = %q, want no repeated warning after seeding", warnings)
+	}
+}
+
+// A server that ran without installing its default provider writes no
+// installed marker, so a later boot that installs it meets a project its users
+// have set up: the install takes a free pool name rather than failing on
+// "Default", and leaves the default pool they chose as the default.
+func TestInitializeDefaultsInstallsLateIntoAProjectAlreadySetUp(t *testing.T) {
+	useDefaultDockerPing(t)
+	t.Setenv("PATH", t.TempDir())
+	if runtime.GOOS != "linux" {
+		t.Skip("default docker provider is installed on linux")
+	}
+	ctx := context.Background()
+	// The store comes from a boot that skipped the install.
+	appStore, projectID := newProviderCatalogTestStore(t)
+	if _, err := appStore.GetServerState(ctx, "defaults.default_sandbox_provider.installed"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("install state after a boot without the install: err = %v, want not found", err)
+	}
+	installDefaultSandboxProviderInstance(ctx, t, appStore, projectID, id.NewString(id.PrefixSandboxProvider), "recording")
+	project, err := appStore.GetProject(ctx, projectID)
+	if err != nil {
+		t.Fatalf("get project: %v", err)
+	}
+	chosenDefault := project.DefaultPoolID
+
+	svc := service.New(appStore, nil, service.Options{AssetDir: t.TempDir()})
+	if _, err := svc.InitializeDefaults(ctx, service.DefaultUserID); err != nil {
+		t.Fatalf("initialize defaults with the install: %v", err)
+	}
+	if _, err := appStore.GetServerState(ctx, "defaults.default_sandbox_provider.installed"); err != nil {
+		t.Fatalf("get install state: %v", err)
+	}
+	pools, err := appStore.ListPools(ctx, projectID)
+	if err != nil {
+		t.Fatalf("list pools: %v", err)
+	}
+	var names []string
+	for _, pool := range pools {
+		names = append(names, pool.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"Default", "Default 2"}) {
+		t.Fatalf("pool names = %q, want the user's Default and the installed Default 2", names)
+	}
+	project, err = appStore.GetProject(ctx, projectID)
+	if err != nil {
+		t.Fatalf("get project: %v", err)
+	}
+	if project.DefaultPoolID != chosenDefault {
+		t.Fatalf("project default pool = %q, want the user's %q kept", project.DefaultPoolID, chosenDefault)
 	}
 }
 
@@ -553,43 +610,6 @@ func existingDefaultHostMounts(t *testing.T) []string {
 		}
 	}
 	return mounts
-}
-
-func TestServiceResolvesDigitalOceanProviderInstance(t *testing.T) {
-	ctx := context.Background()
-	svc, _, st, projectID := newSandboxTestService(t, nil)
-
-	// The token is sealed in the row, and the provider is built from the
-	// config with it joined back in (ADR 26-10-31-694 §1).
-	instance := &model.SandboxProviderInstance{
-		ProjectID: projectID,
-		Type:      "digitalocean",
-		Name:      "do",
-		Config: []byte(`{
-			"controlPlaneUrl": "https://control.example",
-			"region": "sfo3",
-			"size": "s-1vcpu-1gb",
-			"image": "ubuntu-24-04-x64",
-			"tags": "sandbox,ci"
-		}`),
-	}
-	if err := store.SetSandboxProviderSecrets(instance, map[string]json.RawMessage{"token": json.RawMessage(`"token-1"`)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.CreateSandboxProviderInstance(ctx, instance); err != nil {
-		t.Fatalf("create provider instance: %v", err)
-	}
-	stored, err := st.GetSandboxProviderInstance(ctx, projectID, instance.ID)
-	if err != nil {
-		t.Fatalf("read provider instance: %v", err)
-	}
-	provider, err := svc.SandboxProviderManager().ResolveInstance(ctx, stored)
-	if err != nil {
-		t.Fatalf("resolve digitalocean provider: %v", err)
-	}
-	if got := provider.Definition().Name; got != "DigitalOcean" {
-		t.Fatalf("definition name = %q", got)
-	}
 }
 
 type recordingSandboxProvider struct {
@@ -733,6 +753,10 @@ func (*recordingSandboxProvider) ImportTree(_ context.Context, _ sandboxes.Sandb
 
 func (p *recordingSandboxProvider) PullSource(context.Context, sandboxes.SandboxRef, sourcecache.PullRequest) (sourcecache.Delivery, error) {
 	panic("unexpected source pull")
+}
+
+func (p *recordingSandboxProvider) RefreshSource(context.Context, sandboxes.SandboxRef, sourcecache.RefreshRequest) (sourcecache.Refresh, error) {
+	panic("unexpected source refresh")
 }
 
 func (p *recordingSandboxProvider) CheckCreateCompatibility(context.Context, sandboxes.SandboxRef) error {

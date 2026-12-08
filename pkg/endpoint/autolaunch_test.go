@@ -518,19 +518,16 @@ func TestEnsureRunningGivesUpOnALaunchLockHeldElsewhere(t *testing.T) {
 	}
 }
 
-// A command's Install runs in the switch-over gap: after the older server has
-// stopped, since what it replaces may be that server's running executable, and
-// before the launch, which starts the path it returns.
+// The command is resolved before shutdown, and Install runs after the older
+// server closes its listener and before launch.
 func TestEnsureRunningInstallsOnceTheOlderServerHasStopped(t *testing.T) {
-	var stopped atomic.Bool
+	var shutdownRequested atomic.Bool
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/shutdown" {
+			shutdownRequested.Store(true)
 			w.WriteHeader(http.StatusOK)
-			go func() {
-				server.Close()
-				stopped.Store(true)
-			}()
+			go server.Close()
 			return
 		}
 		_, _ = w.Write([]byte(`{"status":"ready","version":"v0.5.0"}`))
@@ -540,18 +537,26 @@ func TestEnsureRunningInstallsOnceTheOlderServerHasStopped(t *testing.T) {
 	// at once on a path that is not there.
 	t.Setenv("PATH", t.TempDir())
 	installed := filepath.Join(t.TempDir(), "run", "discobox-server-not-there")
-	var stoppedAtInstall atomic.Bool
+	addr := server.Listener.Addr().String()
 	installs := 0
 	opts := LaunchOptions{
 		Endpoint: server.URL, LockPath: filepath.Join(t.TempDir(), "launch.lock"),
 		LogPath: filepath.Join(t.TempDir(), "server.log"),
 		Command: func(context.Context) (Command, error) {
-			if stopped.Load() {
-				t.Error("the command was resolved after the older server stopped")
+			if shutdownRequested.Load() {
+				t.Error("the command was resolved after shutdown was requested")
 			}
 			return Command{Path: "/the/versioned/server", Install: func() (string, error) {
 				installs++
-				stoppedAtInstall.Store(stopped.Load())
+				// Close shuts the listener before it finishes draining handlers.
+				dialer := net.Dialer{Timeout: 5 * time.Second}
+				conn, err := dialer.DialContext(t.Context(), "tcp", addr)
+				if err == nil {
+					_ = conn.Close()
+				}
+				if !ListenerGone(err) {
+					t.Errorf("Install ran before the older server's listener closed: dial error = %v", err)
+				}
 				return installed, nil
 			}}, nil
 		},
@@ -559,8 +564,8 @@ func TestEnsureRunningInstallsOnceTheOlderServerHasStopped(t *testing.T) {
 		ProbeTimeout:    200 * time.Millisecond, ProbeInterval: time.Millisecond, ReadyTimeout: 10 * time.Second,
 	}
 	_, err := EnsureRunning(context.Background(), opts)
-	if installs != 1 || !stoppedAtInstall.Load() {
-		t.Fatalf("Install ran %d times, after the older server stopped: %v", installs, stoppedAtInstall.Load())
+	if installs != 1 {
+		t.Fatalf("Install ran %d times, want 1", installs)
 	}
 	// What was started is the installed path, which is not there.
 	if err == nil || !strings.Contains(err.Error(), "start local server") {
@@ -587,5 +592,42 @@ func TestEnsureRunningStopsWhenInstallFails(t *testing.T) {
 	}
 	if started, err := EnsureRunning(context.Background(), opts); started || !errors.Is(err, errInstall) {
 		t.Fatalf("EnsureRunning() = %v, %v; want the install's error and nothing started", started, err)
+	}
+}
+
+// A pool's error showing up, or changing, is drawn even when the count of
+// pools left stays the same: it is what the waiting line says next.
+func TestWaitReadyRedrawsWhenAPoolsErrorChanges(t *testing.T) {
+	answers := []string{
+		`{"status":"upgrading_pools","poolsUpgrading":1}`,
+		`{"status":"upgrading_pools","poolsUpgrading":1,"poolErrors":[{"pool":"docker","error":"dial unix /var/run/docker.sock"}]}`,
+		`{"status":"upgrading_pools","poolsUpgrading":1,"poolErrors":[{"pool":"docker","error":"dial unix /var/run/docker.sock"}]}`,
+	}
+	var probes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if n := int(probes.Add(1)) - 1; n < len(answers) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(answers[n]))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"ready"}`))
+	}))
+	defer server.Close()
+	var reported []health.Status
+	opts := LaunchOptions{
+		Endpoint: server.URL, ProbeInterval: time.Millisecond,
+		OnProgress: func(status health.Status) { reported = append(reported, status) },
+	}
+	if _, err := waitReady(context.Background(), opts, time.Now().Add(time.Minute)); err != nil {
+		t.Fatalf("waitReady() = %v", err)
+	}
+	var errs []int
+	for _, status := range reported {
+		if status.UpgradingPools() {
+			errs = append(errs, len(status.PoolErrors))
+		}
+	}
+	if !slices.Equal(errs, []int{0, 1}) {
+		t.Fatalf("progress = %+v, want the count, then the count with the pool's error, once", reported)
 	}
 }

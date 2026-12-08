@@ -325,7 +325,7 @@ paths:
                 - Sandbox Autostop
     /api/projects/{projectId}/sandboxes/{sandboxId}/autostop/resumed:
         post:
-            description: Tells the sandbox its pool has just thawed it from a suspend. Nothing booted, so the sandbox moves the wakes now due, and the notes kept for the next start, into ~/.discobox/wake/.done/ as a boot does, and the wake that brought it back is not returned again by its next power-down's confirmation. Only a token carrying the pool-only autostop scope may call it.
+            description: Tells the sandbox its pool has just thawed it from a suspend. Nothing booted, so the sandbox moves the wakes now due, and the notes kept for the next start, into ~/.discobox/wake/.done/ as a boot does, and the wake that brought it back is not returned again by its next power-down's confirmation. A wake is due by the sandbox's own clock, or by wakeAt when the body names the wake the thaw's start was made for, whichever is later, so a pool whose clock runs behind the control plane's still sets that wake aside. Only a token carrying the pool-only autostop scope may call it.
             operationId: resume-sandbox-autostop
             parameters:
                 - description: Project that owns the sandbox.
@@ -340,6 +340,12 @@ paths:
                   required: true
                   schema:
                     type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SandboxAutostopResumeRequest'
+                required: false
             responses:
                 200:
                     content:
@@ -354,6 +360,45 @@ paths:
                                 $ref: '#/components/schemas/ErrorResponse'
                     description: Error response.
             summary: Tell the sandbox its pool thawed it.
+            tags:
+                - Sandbox Autostop
+    /api/projects/{projectId}/sandboxes/{sandboxId}/autostop/woken:
+        post:
+            description: Tells the sandbox that the start which just booted it was made for the wake at wakeAt, as the control plane judged it due. The boot set aside only the wakes due by the sandbox's own clock; every wake still pending that is due by wakeAt is taken now, so a clock running behind the control plane's does not leave it to undo the next sleep. Taken before the primary terminal launched, the wakes go into ~/.discobox/wake/.done/ and the launch carries them in DISCOBOX_WAKE; taken after, they go into ~/.discobox/wake/.next/ as notes for the next start. Only a token carrying the pool-only autostop scope may call it.
+            operationId: woken-sandbox-autostop
+            parameters:
+                - description: Project that owns the sandbox.
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    type: string
+                - description: Sandbox resource ID.
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SandboxAutostopWakeRequest'
+                required: true
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SandboxAutostopWaking'
+                    description: The wake is taken.
+                default:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorResponse'
+                    description: Error response.
+            summary: Tell the sandbox which wake its boot was for.
             tags:
                 - Sandbox Autostop
     /api/projects/{projectId}/sandboxes/{sandboxId}/cache/clear:
@@ -862,6 +907,9 @@ components:
                 idle:
                     description: Present once the pool has handed the sandbox's power to the control plane, and true when the idle timeout has passed with no sleep request pending. Pending sleep suppresses idle so shutdown cannot bypass sleep eligibility. The control plane stops it after fresh confirmation.
                     type: boolean
+                blocked:
+                    description: Present once the pool has handed the sandbox's power to the control plane, and true when the sandbox is idle (idle is true) and waiting on a person - its primary terminal's program reports blocked, or a wait for a credential or trust request's answer is in flight in it. The control plane powers it down as blocked after fresh confirmation, frozen where its pool can, and answering the request starts it again.
+                    type: boolean
                 primaryExitedAt:
                     description: When the process of the primary terminal's latest run (its login shell) ended. Present only once the pool has handed the sandbox's power to the control plane, and only while that run, started in this boot, has ended - the person typed exit at the shell, or it was killed. Quitting the harness leaves the shell running and does not set it, nor does a primary whose launch failed. The control plane stops the sandbox after fresh confirmation, whatever else is attached or held.
                     format: date-time
@@ -901,11 +949,12 @@ components:
             description: Which power-down the pool is about to carry out, for the sandbox to confirm against what it sees now.
             properties:
                 reason:
-                    description: idle when the sandbox reported itself idle; sleep when it reported an eligible sleep request; exit when it reported its primary terminal's shell has exited.
+                    description: idle when the sandbox reported itself idle; sleep when it reported an eligible sleep request; exit when it reported its primary terminal's shell has exited; blocked when it reported itself idle while waiting on a person.
                     enum:
                         - idle
                         - sleep
                         - exit
+                        - blocked
                     type: string
             required:
                 - reason
@@ -938,6 +987,39 @@ components:
             properties:
                 wakes:
                     description: Paths of the wakes that were due, and of the notes kept for the next start, moved into ~/.discobox/wake/.done/, oldest first. Text the sandbox chose.
+                    items:
+                        type: string
+                    type: array
+            type: object
+        SandboxAutostopResumeRequest:
+            additionalProperties: false
+            description: The wake a thaw's start was made for, when one was.
+            properties:
+                wakeAt:
+                    description: The time of the wake the start that thawed the sandbox was made for, as the control plane judged it due. Absent for a thaw no wake made.
+                    format: date-time
+                    type: string
+            type: object
+        SandboxAutostopWakeRequest:
+            additionalProperties: false
+            description: The wake a boot's start was made for.
+            properties:
+                wakeAt:
+                    description: The time of the wake the start that booted the sandbox was made for, as the control plane judged it due.
+                    format: date-time
+                    type: string
+            required:
+                - wakeAt
+            type: object
+        SandboxAutostopWaking:
+            additionalProperties: false
+            description: Where the sandbox put the wakes its boot's start was made for.
+            properties:
+                handedOver:
+                    description: True when the primary terminal's launch carries the wakes in DISCOBOX_WAKE; false when it had already launched and they were kept as notes for the next start.
+                    type: boolean
+                wakes:
+                    description: Paths the wakes were moved to, in ~/.discobox/wake/.done/ when handed over and in ~/.discobox/wake/.next/ otherwise, oldest first. Empty when nothing was pending. Text the sandbox chose.
                     items:
                         type: string
                     type: array
@@ -988,11 +1070,37 @@ components:
                 observedAt:
                     format: date-time
                     type: string
+                uninitializedSubmodules:
+                    description: Each submodule the box's checkout of this source left uninitialised, and still is, with why. git status counts an uninitialised submodule as clean, so clean alone does not say the box has everything the source holds. Absent when every submodule was checked out, or the source has none.
+                    items:
+                        $ref: '#/components/schemas/SandboxAgentUninitializedSubmodule'
+                    type: array
             required:
                 - slug
                 - target
                 - clean
                 - observedAt
+            type: object
+        SandboxAgentUninitializedSubmodule:
+            additionalProperties: false
+            properties:
+                path:
+                    description: The submodule's path from the source's root, slash-separated.
+                    type: string
+                reason:
+                    description: 'Why it was left uninitialised: not_checked_out, the client that delivered the source did not have it checked out, or its repository there lacked the recorded commit; remote_source, the source is a remote URL, whose submodules are not delivered; not_delivered, the client that delivered the source delivers no submodules; failed, it was delivered and could not be checked out (error says why).'
+                    enum:
+                        - not_checked_out
+                        - remote_source
+                        - not_delivered
+                        - failed
+                    type: string
+                error:
+                    description: Why a submodule that was delivered could not be checked out.
+                    type: string
+            required:
+                - path
+                - reason
             type: object
         SandboxAgentSessionStatus:
             additionalProperties: false
@@ -1089,6 +1197,9 @@ components:
                 rawSecrets:
                     description: "Always true from a sandbox agent that takes raw secrets (ADR 26-10-27-840). The pool sends a runtime-config document's rawSecrets only to a sandbox that says so."
                     type: boolean
+                secretMetadata:
+                    description: "Always true from a sandbox agent that takes secret metadata (ADR 26-12-03-730). The pool sends a runtime-config document's secretMetadata only to a sandbox that says so."
+                    type: boolean
                 sources:
                     items:
                         $ref: '#/components/schemas/SandboxAgentGitSourceStatus'
@@ -1127,6 +1238,9 @@ components:
                 provision:
                     $ref: '#/components/schemas/SandboxAgentProvisionStatus'
                     description: The sandbox's provisioning this boot, its /run/discobox/provision.json (ADR 26-10-16-423 §6). Absent from a sandbox agent that predates it.
+                oomKills:
+                    $ref: '#/components/schemas/SandboxAgentOOMKills'
+                    description: The kernel's out-of-memory kills in the sandbox this boot. Absent while there have been none, and from a sandbox agent that predates it.
                 observedAt:
                     format: date-time
                     type: string
@@ -1135,6 +1249,50 @@ components:
                 - sessions
                 - ports
                 - observedAt
+            type: object
+        SandboxAgentOOMKills:
+            additionalProperties: false
+            description: How many processes the kernel's out-of-memory killer has killed in the sandbox this boot, and the last of them.
+            properties:
+                count:
+                    format: int64
+                    type: integer
+                last:
+                    $ref: '#/components/schemas/SandboxAgentOOMKill'
+            required:
+                - count
+                - last
+            type: object
+        SandboxAgentOOMKill:
+            additionalProperties: false
+            description: One out-of-memory kill. Every field but at is present only where the sandbox agent could attribute it - the process from the kernel log's line for the kill, logged while the agent ran, which in a container is taken only for a process in one of the sandbox's own terminals or commands whose own count of kills rose with it.
+            properties:
+                at:
+                    description: When the sandbox agent saw the kill.
+                    format: date-time
+                    type: string
+                command:
+                    description: The killed process's command name.
+                    type: string
+                pid:
+                    description: The process's ID as the kernel numbers it - in a container, its ID where the container runs.
+                    format: int64
+                    type: integer
+                terminalId:
+                    description: The terminal the process was in.
+                    type: string
+                limit:
+                    description: Which memory ran out - the box's own (a container's limit, or a machine's memory), or the memory where a container runs (a pool VM's, or a Docker host's), which other boxes share. Absent for a limit on a group inside the box.
+                    enum:
+                        - box
+                        - host
+                    type: string
+                limitBytes:
+                    description: The size of the memory that ran out, where the sandbox agent knows it - the total memory where the box runs. Never set for a container's own limit.
+                    format: int64
+                    type: integer
+            required:
+                - at
             type: object
         SandboxAgentSourceState:
             additionalProperties: false
@@ -1214,6 +1372,19 @@ components:
             required:
                 - sources
             type: object
+        SandboxSecretMetadata:
+            additionalProperties: false
+            description: What a bound credential was recorded to be, without being it. The Go type is sandboxconfig.SecretMetadata.
+            properties:
+                scopes:
+                    description: What the grant may do, as recorded with the credential.
+                    items:
+                        type: string
+                    type: array
+                subscriptionType:
+                    description: The plan or account kind the grant belongs to.
+                    type: string
+            type: object
         SandboxSourceProjectLayer:
             additionalProperties: false
             description: A materialized source's project layer, its settings file in its working tree (.discobox/settings.json, or .discobox/project.json in a repository without one), as the sandbox read it.
@@ -1242,6 +1413,11 @@ components:
                             - env
                             - file
                         type: string
+                    type: object
+                secretMetadata:
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSecretMetadata'
+                    description: "Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the credential (ADR 26-12-03-730). A variable whose secret records neither is absent. Sent only to a sandbox whose status advertised secretMetadata, because an older agent refuses the whole document over a field it does not know."
                     type: object
                 revision:
                     description: Orders documents, from 1. A sandbox applies a newer revision than it holds and ignores an older one. A newer document under a revision below 1 is refused as invalid (422) - the sandbox validates it, not the schema, so every invalid document is answered alike.

@@ -14,14 +14,25 @@ among parallel tasks.
 `discobox run SOURCE [PROMPT...]` creates a box. A source can be a local
 repository, a repository URL or `OWNER/REPO`. A local source starts at the
 checked-out commit. Uncommitted changes come along only with
-`--include-dirty`, and they arrive in the box still uncommitted. `-i` adds
-more sources. Given a directory that is not a Git repository, run asks at a
-terminal whether to copy it. Without a terminal, run copies it without asking.
+`--include-dirty`, and they arrive in the box still uncommitted. Checked-out
+submodules in a local source arrive at the commits the source records.
+`discobox run` names any submodule that arrives empty because it was
+left unchecked out. `-i` adds more sources. Given a directory that is not a
+Git repository, run asks at a terminal whether to copy it. Without a terminal,
+run copies it without asking.
 
 The box fetches its source through a read-only origin. Your host's files
 stay separate. `discobox push BOX` delivers your local commits into an
-existing box. It does not bring the box's changes back. Commit and push the
-agent's result to a Git host, then review and merge it in your normal workflow.
+existing box. For a box made from a remote URL, `discobox push BOX` refreshes
+the box's copy of that remote. In the box, run
+`git fetch discobox '+refs/remotes/origin/*:refs/remotes/origin/*'`
+to pick up the refresh.
+
+To bring the box's commits into your checkout, run `discobox pull BOX`. It
+runs `git pull` in your checkout and fetches from the box over the CLI's
+connection. The box needs no Git host credentials for this.
+You can also commit and push the agent's result to a Git host from the box,
+then review and merge it in your normal workflow.
 
 ## Harnesses
 
@@ -183,6 +194,14 @@ A box that stopped itself says why in `discobox ls`: `stopped (idle)`,
 `discobox events` says `why=idle`, `why=sleep` or `why=exit`. A plain
 `stopped` was stopped by a person, or went down some other way.
 
+When a local pool VM stops answering (a host short of memory can stall it),
+the server restarts the VM, and the boxes that were running in it stop. They
+stay stopped until something uses them. Each says so in the `ERROR` column of
+`discobox ls`, with when and why, until it runs again, and `discobox events`
+says `why=pool-restart`. `discobox admin pool get` shows the pool's last
+restart and how many boxes it stopped. `discobox wait` waits out the restart
+and says so if it stopped the box.
+
 Archiving hides a box and starts its retention period. While the box is
 retained, unarchiving recovers it. Purging destroys its data for good. Push
 useful work to a remote before you discard a box. Shared caches make boxes
@@ -315,8 +334,9 @@ An agent can request access it lacks. Review the destination, methods,
 paths, lifetime, and the routes behind any named role. A request may ask for
 use, delegation to children, or both. Decide each part. Approving use does not
 approve delegation. The console marks boxes with pending
-requests; open the request action to approve or deny it. Do not approve a
-role just because its name sounds appropriate.
+requests; open the request action to approve or deny it. A denial can include a
+message explaining why and what to ask for instead. The agent reads the message
+with the denial. Do not approve a role just because its name sounds appropriate.
 
 Every request a box makes leaves through its pool's proxy: the box's network
 has no other route out. The proxy applies egress policy to each outbound

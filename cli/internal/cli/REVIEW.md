@@ -10,6 +10,12 @@
   `server.yaml`: `discobox events -o json` decodes and re-encodes through it,
   so an omitted field is silently dropped, as the first `errorMessage` change was.
 
+- **Check refused requests using the `request failed: <code>` prefix.**
+  Random base32 sandbox IDs can contain a bare status number such as `409`.
+  The suffix depends on the response body. A problem body can add the status
+  title and detail, while an `{"error": …}` body can put its message directly
+  after the code.
+
 - A plain `404 page not found` from a route forwarded to a box can be the
   server's, the pool agent's or the box's agent's, whichever predates the
   route. Name every one that may, as `errNoFilesAPI` does, and the remedy that
@@ -44,3 +50,31 @@
   write into an elevated overwrite of a file of its choosing. Report through the
   exit status, and have the parent read the result back from Windows. The first
   fix for the hidden window's lost error did exactly this.
+
+- **In the console's follow copy, an event never takes a mark away.**
+  `sandboxFollow` reads a marked box after the event that marked it, and a
+  read already in flight lands after any event that arrives meanwhile. The
+  first draft cleared a deleted box's mark, and a whole listing or the box's
+  own read answered before the delete put the row back for up to a minute;
+  a delete now drops the row and marks it, so it is read again to its 404.
+
+- **A data-source call that changes a box marks it (`changedBox`).** The
+  window reads the listing right after an action and takes that read as the
+  server's word on it (`settleArchives`, the poll's follow-up). With the
+  stream up, a listing reads only marked boxes and the focus, so an action
+  that does not mark its box draws the old row until its event lands. A new
+  verb, or any other call that writes a box, defers `d.changedBox(id)`.
+
+- **A new output mode keeps the escaping of the mode it copies.** `run
+  --machine`'s events carry what `--from-json` prints and what the status line
+  says, so they go through `writeTerminalSafeJSON` like `--from-json`; its
+  first writer used plain `json.Marshal`, which passes C1 controls and
+  bidirectional overrides raw. It was the third time one form of output was
+  escaped while another of the same text was not.
+
+- **A read of the agent's git status that fails to decode is silent.**
+  `agentGitSourceStatus` treats it as no report and draws `-`, without the
+  newer-server explanation. So a field or enum value the agent adds blanks
+  every older CLI's git columns; see sandbox-agent/REVIEW.md ("Add a field or
+  enum value to the git status only with its cost named"). Making this read
+  tolerant is what lifts that cost.

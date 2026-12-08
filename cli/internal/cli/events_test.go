@@ -168,7 +168,7 @@ func TestSandboxEventJSONPreservesWarningSnapshots(t *testing.T) {
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	_, err := app.readSandboxEvents(ctx, "proj_1", "", nil, func(event sandboxEvent) error { return app.writeSandboxEvent(cmd, event) })
+	_, err := app.readSandboxEvents(ctx, "proj_1", "", nil, nil, func(event sandboxEvent) error { return app.writeSandboxEvent(cmd, event) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestSandboxEventCarriesTheNameAndTheHandle(t *testing.T) {
 		cmd := &cobra.Command{}
 		var out bytes.Buffer
 		cmd.SetOut(&out)
-		if _, err := app.readSandboxEvents(context.Background(), "proj_1", "", nil, func(event sandboxEvent) error { return app.writeSandboxEvent(cmd, event) }); err != nil {
+		if _, err := app.readSandboxEvents(context.Background(), "proj_1", "", nil, nil, func(event sandboxEvent) error { return app.writeSandboxEvent(cmd, event) }); err != nil {
 			t.Fatal(err)
 		}
 		if output == "" {
@@ -224,6 +224,108 @@ func TestSandboxEventCarriesTheNameAndTheHandle(t *testing.T) {
 		}
 		if event.Data["name"] != "Greeting and wait" || event.Data["handle"] != "kind_hawking" {
 			t.Fatalf("json data = %v, want the name and the handle", event.Data)
+		}
+	}
+}
+
+// What raises a console band is on the line, each only when present, and
+// carried whole by -o json, so a script can tell a new request, refusal or
+// candidate from one it has seen.
+func TestSandboxEventShowsWhatRaisesABand(t *testing.T) {
+	ctx := context.Background()
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for i, data := range []string{
+			`"approvals":[{"id":"sr_1","kind":"credential"},{"id":"sr_2","kind":"credential"}]`,
+			`"approvals":[{"id":"ht_1","kind":"trust"},{"id":"sr_1","kind":"credential"}],"rejections":[{"secretId":"sec_1","host":"api.example.com","firstSeen":"2026-12-02T10:00:00Z","harnessConfigId":"hc_1"}],"harnessChanges":{"candidateId":"cand_1","state":"pending"}`,
+			`"tags":{"role":"worker"}`,
+		} {
+			fmt.Fprintf(w, "id: %d\nevent: sandbox.updated\ndata: {\"sandboxId\":\"sbx_a\",\"state\":\"ready\",\"runtimeState\":\"running\",%s}\n\n", i+1, data)
+		}
+	}))
+	defer server.Close()
+	read := func(output string) []string {
+		app := &App{serverURL: server.URL, autoStart: autoStartServerFalse, output: output}
+		cmd := &cobra.Command{}
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		if _, err := app.readSandboxEvents(ctx, "proj_1", "", nil, nil, func(event sandboxEvent) error { return app.writeSandboxEvent(cmd, event) }); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimSpace(out.String()), "\n")
+	}
+	lines := read("")
+	if len(lines) != 3 {
+		t.Fatalf("printed:\n%s", strings.Join(lines, "\n"))
+	}
+	if !strings.Contains(lines[0], "approvals=2") || strings.Contains(lines[0], "approvals=2(") || strings.Contains(lines[0], "rejected=") || strings.Contains(lines[0], "harness-changes") {
+		t.Fatalf("line %q, want two credential requests alone", lines[0])
+	}
+	for _, want := range []string{"approvals=2(credential,trust)", "rejected=1", "harness-changes"} {
+		if !strings.Contains(lines[1], want) {
+			t.Fatalf("line %q lacks %q", lines[1], want)
+		}
+	}
+	for _, absent := range []string{"approvals=", "rejected=", "harness-changes"} {
+		if strings.Contains(lines[2], absent) {
+			t.Fatalf("line %q has %q, which nothing raises", lines[2], absent)
+		}
+	}
+
+	var event struct {
+		Data struct {
+			Approvals      []map[string]string `json:"approvals"`
+			Rejections     []map[string]string `json:"rejections"`
+			HarnessChanges map[string]string   `json:"harnessChanges"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(read("json")[1]), &event); err != nil {
+		t.Fatal(err)
+	}
+	if len(event.Data.Approvals) != 2 || event.Data.Approvals[0]["id"] != "ht_1" || event.Data.Approvals[0]["kind"] != "trust" {
+		t.Fatalf("approvals = %v", event.Data.Approvals)
+	}
+	if len(event.Data.Rejections) != 1 || event.Data.Rejections[0]["secretId"] != "sec_1" || event.Data.Rejections[0]["host"] != "api.example.com" ||
+		event.Data.Rejections[0]["firstSeen"] != "2026-12-02T10:00:00Z" || event.Data.Rejections[0]["harnessConfigId"] != "hc_1" {
+		t.Fatalf("rejections = %v", event.Data.Rejections)
+	}
+	if event.Data.HarnessChanges["candidateId"] != "cand_1" || event.Data.HarnessChanges["state"] != "pending" {
+		t.Fatalf("harness changes = %v", event.Data.HarnessChanges)
+	}
+}
+
+// An event's out-of-memory kill is on its line, and whole in -o json.
+func TestWriteSandboxEventCarriesTheLastOutOfMemoryKill(t *testing.T) {
+	data := `{"sandboxId":"sbx_a","state":"ready","runtimeState":"running","oomKill":{"at":"2026-12-02T10:00:00Z","count":2,"command":"node\u001b[2J","pid":7,"terminalId":"ex_1","limit":"host","limitBytes":3221225472}}`
+	var event sandboxEvent
+	event.Event = "sandbox.updated"
+	if err := json.Unmarshal([]byte(data), &event.Data); err != nil {
+		t.Fatal(err)
+	}
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := (&App{}).writeSandboxEvent(cmd, event); err != nil {
+		t.Fatal(err)
+	}
+	if line := out.String(); !strings.Contains(line, "oom-kills=2") || !strings.Contains(line, `oom-killed="node\x1b[2J"`) {
+		t.Fatalf("line = %q, want the kill count and its command, quoted and escaped", line)
+	}
+	out.Reset()
+	if err := (&App{output: "json"}).writeSandboxEvent(cmd, event); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Data struct {
+			OOMKill map[string]any `json:"oomKill"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"at", "count", "command", "pid", "terminalId", "limit", "limitBytes"} {
+		if _, ok := got.Data.OOMKill[field]; !ok {
+			t.Errorf("-o json dropped oomKill.%s: %s", field, out.String())
 		}
 	}
 }

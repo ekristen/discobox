@@ -6574,6 +6574,21 @@ func (s *Server) handleDenyAPIAccessRequestRequest(args [2]string, argsEscaped b
 	}
 
 	var rawBody []byte
+	request, rawBody, close, err := s.decodeDenyAPIAccessRequestRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
 
 	var response DenyAPIAccessRequestRes
 	if m := s.cfg.Middleware; m != nil {
@@ -6582,7 +6597,7 @@ func (s *Server) handleDenyAPIAccessRequestRequest(args [2]string, argsEscaped b
 			OperationName:    DenyAPIAccessRequestOperation,
 			OperationSummary: "",
 			OperationID:      "deny-api-access-request",
-			Body:             nil,
+			Body:             request,
 			RawBody:          rawBody,
 			Params: middleware.Parameters{
 				{
@@ -6598,7 +6613,7 @@ func (s *Server) handleDenyAPIAccessRequestRequest(args [2]string, argsEscaped b
 		}
 
 		type (
-			Request  = struct{}
+			Request  = OptDenyRequestBody
 			Params   = DenyAPIAccessRequestParams
 			Response = DenyAPIAccessRequestRes
 		)
@@ -6611,12 +6626,12 @@ func (s *Server) handleDenyAPIAccessRequestRequest(args [2]string, argsEscaped b
 			mreq,
 			unpackDenyAPIAccessRequestParams,
 			func(ctx context.Context, request Request, params Params) (response Response, err error) {
-				response, err = s.h.DenyAPIAccessRequest(ctx, params)
+				response, err = s.h.DenyAPIAccessRequest(ctx, request, params)
 				return response, err
 			},
 		)
 	} else {
-		response, err = s.h.DenyAPIAccessRequest(ctx, params)
+		response, err = s.h.DenyAPIAccessRequest(ctx, request, params)
 	}
 	if err != nil {
 		defer recordError("Internal", err)
@@ -6719,6 +6734,21 @@ func (s *Server) handleDenyAdoptionRequestRequest(args [2]string, argsEscaped bo
 	}
 
 	var rawBody []byte
+	request, rawBody, close, err := s.decodeDenyAdoptionRequestRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
 
 	var response DenyAdoptionRequestRes
 	if m := s.cfg.Middleware; m != nil {
@@ -6727,7 +6757,7 @@ func (s *Server) handleDenyAdoptionRequestRequest(args [2]string, argsEscaped bo
 			OperationName:    DenyAdoptionRequestOperation,
 			OperationSummary: "",
 			OperationID:      "deny-adoption-request",
-			Body:             nil,
+			Body:             request,
 			RawBody:          rawBody,
 			Params: middleware.Parameters{
 				{
@@ -6743,7 +6773,7 @@ func (s *Server) handleDenyAdoptionRequestRequest(args [2]string, argsEscaped bo
 		}
 
 		type (
-			Request  = struct{}
+			Request  = OptDenyRequestBody
 			Params   = DenyAdoptionRequestParams
 			Response = DenyAdoptionRequestRes
 		)
@@ -6756,12 +6786,12 @@ func (s *Server) handleDenyAdoptionRequestRequest(args [2]string, argsEscaped bo
 			mreq,
 			unpackDenyAdoptionRequestParams,
 			func(ctx context.Context, request Request, params Params) (response Response, err error) {
-				response, err = s.h.DenyAdoptionRequest(ctx, params)
+				response, err = s.h.DenyAdoptionRequest(ctx, request, params)
 				return response, err
 			},
 		)
 	} else {
-		response, err = s.h.DenyAdoptionRequest(ctx, params)
+		response, err = s.h.DenyAdoptionRequest(ctx, request, params)
 	}
 	if err != nil {
 		defer recordError("Internal", err)
@@ -6866,6 +6896,21 @@ func (s *Server) handleDenySecretRequestRequest(args [2]string, argsEscaped bool
 	}
 
 	var rawBody []byte
+	request, rawBody, close, err := s.decodeDenySecretRequestRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
 
 	var response DenySecretRequestRes
 	if m := s.cfg.Middleware; m != nil {
@@ -6874,7 +6919,7 @@ func (s *Server) handleDenySecretRequestRequest(args [2]string, argsEscaped bool
 			OperationName:    DenySecretRequestOperation,
 			OperationSummary: "Deny a secret request",
 			OperationID:      "deny-secret-request",
-			Body:             nil,
+			Body:             request,
 			RawBody:          rawBody,
 			Params: middleware.Parameters{
 				{
@@ -6890,7 +6935,7 @@ func (s *Server) handleDenySecretRequestRequest(args [2]string, argsEscaped bool
 		}
 
 		type (
-			Request  = struct{}
+			Request  = OptDenyRequestBody
 			Params   = DenySecretRequestParams
 			Response = DenySecretRequestRes
 		)
@@ -6903,12 +6948,12 @@ func (s *Server) handleDenySecretRequestRequest(args [2]string, argsEscaped bool
 			mreq,
 			unpackDenySecretRequestParams,
 			func(ctx context.Context, request Request, params Params) (response Response, err error) {
-				response, err = s.h.DenySecretRequest(ctx, params)
+				response, err = s.h.DenySecretRequest(ctx, request, params)
 				return response, err
 			},
 		)
 	} else {
-		response, err = s.h.DenySecretRequest(ctx, params)
+		response, err = s.h.DenySecretRequest(ctx, request, params)
 	}
 	if err != nil {
 		defer recordError("Internal", err)
@@ -7013,6 +7058,21 @@ func (s *Server) handleDenyTrustRequestRequest(args [2]string, argsEscaped bool,
 	}
 
 	var rawBody []byte
+	request, rawBody, close, err := s.decodeDenyTrustRequestRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
 
 	var response DenyTrustRequestRes
 	if m := s.cfg.Middleware; m != nil {
@@ -7021,7 +7081,7 @@ func (s *Server) handleDenyTrustRequestRequest(args [2]string, argsEscaped bool,
 			OperationName:    DenyTrustRequestOperation,
 			OperationSummary: "Deny a host trust request",
 			OperationID:      "deny-trust-request",
-			Body:             nil,
+			Body:             request,
 			RawBody:          rawBody,
 			Params: middleware.Parameters{
 				{
@@ -7037,7 +7097,7 @@ func (s *Server) handleDenyTrustRequestRequest(args [2]string, argsEscaped bool,
 		}
 
 		type (
-			Request  = struct{}
+			Request  = OptDenyRequestBody
 			Params   = DenyTrustRequestParams
 			Response = DenyTrustRequestRes
 		)
@@ -7050,12 +7110,12 @@ func (s *Server) handleDenyTrustRequestRequest(args [2]string, argsEscaped bool,
 			mreq,
 			unpackDenyTrustRequestParams,
 			func(ctx context.Context, request Request, params Params) (response Response, err error) {
-				response, err = s.h.DenyTrustRequest(ctx, params)
+				response, err = s.h.DenyTrustRequest(ctx, request, params)
 				return response, err
 			},
 		)
 	} else {
-		response, err = s.h.DenyTrustRequest(ctx, params)
+		response, err = s.h.DenyTrustRequest(ctx, request, params)
 	}
 	if err != nil {
 		defer recordError("Internal", err)
@@ -7383,9 +7443,10 @@ func (s *Server) handleDismissSecretRefreshRequestRequest(args [2]string, argsEs
 
 // handleExportSandboxFilesRequest handles export-sandbox-files operation.
 //
-// Streams regular files and directories under a files/ prefix, starting with the root directory
-// metadata, and ending with a required SHA256SUMS manifest. Links are dereferenced within the
-// selected source root. Ownership and special files are excluded.
+// Streams directory contents under a files/ prefix with root metadata and a required closing
+// SHA256SUMS manifest. With links enabled, the archive starts with DISCOBOX-COPY-LINKS, preserves
+// symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
+// linked tree.
 //
 // GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (s *Server) handleExportSandboxFilesRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -7494,6 +7555,10 @@ func (s *Server) handleExportSandboxFilesRequest(args [2]string, argsEscaped boo
 					Name: "path",
 					In:   "query",
 				}: params.Path,
+				{
+					Name: "links",
+					In:   "query",
+				}: params.Links,
 			},
 			Raw: r,
 		}
@@ -11480,9 +11545,10 @@ func (s *Server) handleGetTrustRequestRequest(args [2]string, argsEscaped bool, 
 //
 // Merges a restricted copy archive below the selected directory. Completed files remain after a
 // failed batch. Each file publishes atomically. Requires the final SHA256SUMS manifest and complete
-// body; rejects links, special entries, duplicate names and paths outside the root. Directory
-// metadata is finalized after children. preserve applies ordinary permissions and access and
-// modification times, never ownership or privileged bits.
+// body. The DISCOBOX-COPY-LINKS profile preserves links without following them. Special filesystem
+// members, duplicate names and paths outside the root are rejected. Directory metadata is finalized
+// after children. preserve applies ordinary permissions and access and modification times, never
+// ownership or privileged bits.
 //
 // PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (s *Server) handleImportSandboxFilesRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -17994,8 +18060,11 @@ func (s *Server) handleMoveSandboxFileRequest(args [2]string, argsEscaped bool, 
 
 // handlePullSandboxSourceRequest handles pull-sandbox-source operation.
 //
-// Lend credentials for one HTTPS pull of the recorded source. Credentials are used inside this
-// request and never persisted. Sandbox callers cannot lend credentials.
+// Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this
+// request only and never persisted. Sandbox callers cannot lend credentials. For a source still
+// awaiting delivery the pull delivers it (202, the sandbox). For a delivered source it is a refresh
+// (200) of the source's remote-tracking branches and tags in the pool's cache, which the sandbox
+// fetches from its discobox remote; nothing in the sandbox moves.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
 func (s *Server) handlePullSandboxSourceRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -22240,7 +22309,7 @@ func (s *Server) handleSaveSandboxHarnessConfigChangesRequest(args [2]string, ar
 //
 // Writes text and named keys to the terminal, in order, the way typing into an attach does, and
 // counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
-// for an exec with no terminal or closed input.
+// for an exec with no terminal or closed input, or whose program has exited.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
 func (s *Server) handleSendSandboxExecInputRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -23945,9 +24014,11 @@ func (s *Server) handleStopSandboxServiceRequest(args [3]string, argsEscaped boo
 //
 // The project's sandbox state changes as server-sent events (ADR 26-10-29-316). An event is sent
 // when a sandbox is created or deleted, and when its existence, its power state, its display state,
-// the state of the program in its primary session, its tags or its name change; its data is a
-// SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its whole
-// project's stream, as it lists its sandboxes (ADR 26-11-01-560).
+// the state of the program in its primary session, its tags, its name, the requests it waits on a
+// person for, the refused credentials shown on it or the harness change it offers change; its data
+// is a SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its
+// whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused
+// credentials.
 // Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in
 // the order the changes committed, and reset. With no cursor the stream begins with the latest event
 // of every sandbox in the project - its current state - and goes on with each change. With a cursor
@@ -26483,9 +26554,10 @@ func (s *Server) handleUpgradeSandboxRequest(args [2]string, argsEscaped bool, w
 // handleWaitSandboxExecRequest handles wait-sandbox-exec operation.
 //
 // Blocks until one of the given conditions holds — a named harness hook event from this terminal,
-// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. Every
-// answer carries resumeAfter; a caller waiting longer asks again with it as until.after, so nothing
-// recorded between two calls is missed.
+// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. A
+// terminal whose program has exited answers exit whatever the wait names, since nothing else can
+// hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
+// until.after, so nothing recorded between two calls is missed.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
 func (s *Server) handleWaitSandboxExecRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {

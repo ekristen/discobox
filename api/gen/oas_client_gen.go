@@ -294,23 +294,23 @@ type Invoker interface {
 	// DenyAPIAccessRequest invokes deny-api-access-request operation.
 	//
 	// POST /projects/{projectId}/api-access-requests/{requestId}/deny
-	DenyAPIAccessRequest(ctx context.Context, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error)
+	DenyAPIAccessRequest(ctx context.Context, request OptDenyRequestBody, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error)
 	// DenyAdoptionRequest invokes deny-adoption-request operation.
 	//
 	// POST /projects/{projectId}/adoption-requests/{requestId}/deny
-	DenyAdoptionRequest(ctx context.Context, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error)
+	DenyAdoptionRequest(ctx context.Context, request OptDenyRequestBody, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error)
 	// DenySecretRequest invokes deny-secret-request operation.
 	//
 	// Deny a secret request.
 	//
 	// POST /projects/{projectId}/secret-requests/{requestId}/deny
-	DenySecretRequest(ctx context.Context, params DenySecretRequestParams) (DenySecretRequestRes, error)
+	DenySecretRequest(ctx context.Context, request OptDenyRequestBody, params DenySecretRequestParams) (DenySecretRequestRes, error)
 	// DenyTrustRequest invokes deny-trust-request operation.
 	//
 	// Deny a host trust request.
 	//
 	// POST /projects/{projectId}/trust-requests/{requestId}/deny
-	DenyTrustRequest(ctx context.Context, params DenyTrustRequestParams) (DenyTrustRequestRes, error)
+	DenyTrustRequest(ctx context.Context, request OptDenyRequestBody, params DenyTrustRequestParams) (DenyTrustRequestRes, error)
 	// DiscardSandboxHarnessConfigChanges invokes discard-sandbox-harness-config-changes operation.
 	//
 	// Discard sandbox harness config changes.
@@ -325,9 +325,10 @@ type Invoker interface {
 	DismissSecretRefreshRequest(ctx context.Context, params DismissSecretRefreshRequestParams) (DismissSecretRefreshRequestRes, error)
 	// ExportSandboxFiles invokes export-sandbox-files operation.
 	//
-	// Streams regular files and directories under a files/ prefix, starting with the root directory
-	// metadata, and ending with a required SHA256SUMS manifest. Links are dereferenced within the
-	// selected source root. Ownership and special files are excluded.
+	// Streams directory contents under a files/ prefix with root metadata and a required closing
+	// SHA256SUMS manifest. With links enabled, the archive starts with DISCOBOX-COPY-LINKS, preserves
+	// symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
+	// linked tree.
 	//
 	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 	ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (ExportSandboxFilesRes, error)
@@ -503,9 +504,10 @@ type Invoker interface {
 	//
 	// Merges a restricted copy archive below the selected directory. Completed files remain after a
 	// failed batch. Each file publishes atomically. Requires the final SHA256SUMS manifest and complete
-	// body; rejects links, special entries, duplicate names and paths outside the root. Directory
-	// metadata is finalized after children. preserve applies ordinary permissions and access and
-	// modification times, never ownership or privileged bits.
+	// body. The DISCOBOX-COPY-LINKS profile preserves links without following them. Special filesystem
+	// members, duplicate names and paths outside the root are rejected. Directory metadata is finalized
+	// after children. preserve applies ordinary permissions and access and modification times, never
+	// ownership or privileged bits.
 	//
 	// PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 	ImportSandboxFiles(ctx context.Context, request ImportSandboxFilesReq, params ImportSandboxFilesParams) (ImportSandboxFilesRes, error)
@@ -777,8 +779,11 @@ type Invoker interface {
 	MoveSandboxFile(ctx context.Context, request *SandboxFileTransferRequest, params MoveSandboxFileParams) (MoveSandboxFileRes, error)
 	// PullSandboxSource invokes pull-sandbox-source operation.
 	//
-	// Lend credentials for one HTTPS pull of the recorded source. Credentials are used inside this
-	// request and never persisted. Sandbox callers cannot lend credentials.
+	// Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this
+	// request only and never persisted. Sandbox callers cannot lend credentials. For a source still
+	// awaiting delivery the pull delivers it (202, the sandbox). For a delivered source it is a refresh
+	// (200) of the source's remote-tracking branches and tags in the pool's cache, which the sandbox
+	// fetches from its discobox remote; nothing in the sandbox moves.
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
 	PullSandboxSource(ctx context.Context, request *PullSandboxSourceBody, params PullSandboxSourceParams) (PullSandboxSourceRes, error)
@@ -988,7 +993,7 @@ type Invoker interface {
 	//
 	// Writes text and named keys to the terminal, in order, the way typing into an attach does, and
 	// counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
-	// for an exec with no terminal or closed input.
+	// for an exec with no terminal or closed input, or whose program has exited.
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
 	SendSandboxExecInput(ctx context.Context, request *SandboxExecInputBody, params SendSandboxExecInputParams) (SendSandboxExecInputRes, error)
@@ -1064,9 +1069,11 @@ type Invoker interface {
 	//
 	// The project's sandbox state changes as server-sent events (ADR 26-10-29-316). An event is sent
 	// when a sandbox is created or deleted, and when its existence, its power state, its display state,
-	// the state of the program in its primary session, its tags or its name change; its data is a
-	// SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its whole
-	// project's stream, as it lists its sandboxes (ADR 26-11-01-560).
+	// the state of the program in its primary session, its tags, its name, the requests it waits on a
+	// person for, the refused credentials shown on it or the harness change it offers change; its data
+	// is a SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its
+	// whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused
+	// credentials.
 	// Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in
 	// the order the changes committed, and reset. With no cursor the stream begins with the latest event
 	// of every sandbox in the project - its current state - and goes on with each change. With a cursor
@@ -1181,9 +1188,10 @@ type Invoker interface {
 	// WaitSandboxExec invokes wait-sandbox-exec operation.
 	//
 	// Blocks until one of the given conditions holds — a named harness hook event from this terminal,
-	// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. Every
-	// answer carries resumeAfter; a caller waiting longer asks again with it as until.after, so nothing
-	// recorded between two calls is missed.
+	// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. A
+	// terminal whose program has exited answers exit whatever the wait names, since nothing else can
+	// hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
+	// until.after, so nothing recorded between two calls is missed.
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
 	WaitSandboxExec(ctx context.Context, request *SandboxExecWaitBody, params WaitSandboxExecParams) (WaitSandboxExecRes, error)
@@ -5805,12 +5813,12 @@ func (c *Client) sendDeleteSecretBinding(ctx context.Context, params DeleteSecre
 // DenyAPIAccessRequest invokes deny-api-access-request operation.
 //
 // POST /projects/{projectId}/api-access-requests/{requestId}/deny
-func (c *Client) DenyAPIAccessRequest(ctx context.Context, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error) {
-	res, err := c.sendDenyAPIAccessRequest(ctx, params)
+func (c *Client) DenyAPIAccessRequest(ctx context.Context, request OptDenyRequestBody, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error) {
+	res, err := c.sendDenyAPIAccessRequest(ctx, request, params)
 	return res, err
 }
 
-func (c *Client) sendDenyAPIAccessRequest(ctx context.Context, params DenyAPIAccessRequestParams) (res DenyAPIAccessRequestRes, err error) {
+func (c *Client) sendDenyAPIAccessRequest(ctx context.Context, request OptDenyRequestBody, params DenyAPIAccessRequestParams) (res DenyAPIAccessRequestRes, err error) {
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-api-access-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
@@ -5894,6 +5902,9 @@ func (c *Client) sendDenyAPIAccessRequest(ctx context.Context, params DenyAPIAcc
 	if err != nil {
 		return res, errors.Wrap(err, "create request")
 	}
+	if err := encodeDenyAPIAccessRequestRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
 
 	stage = "SendRequest"
 	resp, err := c.cfg.Client.Do(r)
@@ -5915,12 +5926,12 @@ func (c *Client) sendDenyAPIAccessRequest(ctx context.Context, params DenyAPIAcc
 // DenyAdoptionRequest invokes deny-adoption-request operation.
 //
 // POST /projects/{projectId}/adoption-requests/{requestId}/deny
-func (c *Client) DenyAdoptionRequest(ctx context.Context, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error) {
-	res, err := c.sendDenyAdoptionRequest(ctx, params)
+func (c *Client) DenyAdoptionRequest(ctx context.Context, request OptDenyRequestBody, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error) {
+	res, err := c.sendDenyAdoptionRequest(ctx, request, params)
 	return res, err
 }
 
-func (c *Client) sendDenyAdoptionRequest(ctx context.Context, params DenyAdoptionRequestParams) (res DenyAdoptionRequestRes, err error) {
+func (c *Client) sendDenyAdoptionRequest(ctx context.Context, request OptDenyRequestBody, params DenyAdoptionRequestParams) (res DenyAdoptionRequestRes, err error) {
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-adoption-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
@@ -6004,6 +6015,9 @@ func (c *Client) sendDenyAdoptionRequest(ctx context.Context, params DenyAdoptio
 	if err != nil {
 		return res, errors.Wrap(err, "create request")
 	}
+	if err := encodeDenyAdoptionRequestRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
 
 	stage = "SendRequest"
 	resp, err := c.cfg.Client.Do(r)
@@ -6027,12 +6041,12 @@ func (c *Client) sendDenyAdoptionRequest(ctx context.Context, params DenyAdoptio
 // Deny a secret request.
 //
 // POST /projects/{projectId}/secret-requests/{requestId}/deny
-func (c *Client) DenySecretRequest(ctx context.Context, params DenySecretRequestParams) (DenySecretRequestRes, error) {
-	res, err := c.sendDenySecretRequest(ctx, params)
+func (c *Client) DenySecretRequest(ctx context.Context, request OptDenyRequestBody, params DenySecretRequestParams) (DenySecretRequestRes, error) {
+	res, err := c.sendDenySecretRequest(ctx, request, params)
 	return res, err
 }
 
-func (c *Client) sendDenySecretRequest(ctx context.Context, params DenySecretRequestParams) (res DenySecretRequestRes, err error) {
+func (c *Client) sendDenySecretRequest(ctx context.Context, request OptDenyRequestBody, params DenySecretRequestParams) (res DenySecretRequestRes, err error) {
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-secret-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
@@ -6116,6 +6130,9 @@ func (c *Client) sendDenySecretRequest(ctx context.Context, params DenySecretReq
 	if err != nil {
 		return res, errors.Wrap(err, "create request")
 	}
+	if err := encodeDenySecretRequestRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
 
 	stage = "SendRequest"
 	resp, err := c.cfg.Client.Do(r)
@@ -6139,12 +6156,12 @@ func (c *Client) sendDenySecretRequest(ctx context.Context, params DenySecretReq
 // Deny a host trust request.
 //
 // POST /projects/{projectId}/trust-requests/{requestId}/deny
-func (c *Client) DenyTrustRequest(ctx context.Context, params DenyTrustRequestParams) (DenyTrustRequestRes, error) {
-	res, err := c.sendDenyTrustRequest(ctx, params)
+func (c *Client) DenyTrustRequest(ctx context.Context, request OptDenyRequestBody, params DenyTrustRequestParams) (DenyTrustRequestRes, error) {
+	res, err := c.sendDenyTrustRequest(ctx, request, params)
 	return res, err
 }
 
-func (c *Client) sendDenyTrustRequest(ctx context.Context, params DenyTrustRequestParams) (res DenyTrustRequestRes, err error) {
+func (c *Client) sendDenyTrustRequest(ctx context.Context, request OptDenyRequestBody, params DenyTrustRequestParams) (res DenyTrustRequestRes, err error) {
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-trust-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
@@ -6227,6 +6244,9 @@ func (c *Client) sendDenyTrustRequest(ctx context.Context, params DenyTrustReque
 	r, err := ht.NewRequest(ctx, "POST", u)
 	if err != nil {
 		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeDenyTrustRequestRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
 	}
 
 	stage = "SendRequest"
@@ -6475,9 +6495,10 @@ func (c *Client) sendDismissSecretRefreshRequest(ctx context.Context, params Dis
 
 // ExportSandboxFiles invokes export-sandbox-files operation.
 //
-// Streams regular files and directories under a files/ prefix, starting with the root directory
-// metadata, and ending with a required SHA256SUMS manifest. Links are dereferenced within the
-// selected source root. Ownership and special files are excluded.
+// Streams directory contents under a files/ prefix with root metadata and a required closing
+// SHA256SUMS manifest. With links enabled, the archive starts with DISCOBOX-COPY-LINKS, preserves
+// symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
+// linked tree.
 //
 // GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (c *Client) ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (ExportSandboxFilesRes, error) {
@@ -6576,6 +6597,23 @@ func (c *Client) sendExportSandboxFiles(ctx context.Context, params ExportSandbo
 
 		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
 			return e.EncodeValue(conv.StringToString(params.Path))
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "links" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "links",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Links.Get(); ok {
+				return e.EncodeValue(conv.BoolToString(val))
+			}
+			return nil
 		}); err != nil {
 			return res, errors.Wrap(err, "encode query")
 		}
@@ -9678,9 +9716,10 @@ func (c *Client) sendGetTrustRequest(ctx context.Context, params GetTrustRequest
 //
 // Merges a restricted copy archive below the selected directory. Completed files remain after a
 // failed batch. Each file publishes atomically. Requires the final SHA256SUMS manifest and complete
-// body; rejects links, special entries, duplicate names and paths outside the root. Directory
-// metadata is finalized after children. preserve applies ordinary permissions and access and
-// modification times, never ownership or privileged bits.
+// body. The DISCOBOX-COPY-LINKS profile preserves links without following them. Special filesystem
+// members, duplicate names and paths outside the root are rejected. Directory metadata is finalized
+// after children. preserve applies ordinary permissions and access and modification times, never
+// ownership or privileged bits.
 //
 // PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (c *Client) ImportSandboxFiles(ctx context.Context, request ImportSandboxFilesReq, params ImportSandboxFilesParams) (ImportSandboxFilesRes, error) {
@@ -15252,8 +15291,11 @@ func (c *Client) sendMoveSandboxFile(ctx context.Context, request *SandboxFileTr
 
 // PullSandboxSource invokes pull-sandbox-source operation.
 //
-// Lend credentials for one HTTPS pull of the recorded source. Credentials are used inside this
-// request and never persisted. Sandbox callers cannot lend credentials.
+// Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this
+// request only and never persisted. Sandbox callers cannot lend credentials. For a source still
+// awaiting delivery the pull delivers it (202, the sandbox). For a delivered source it is a refresh
+// (200) of the source's remote-tracking branches and tags in the pool's cache, which the sandbox
+// fetches from its discobox remote; nothing in the sandbox moves.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
 func (c *Client) PullSandboxSource(ctx context.Context, request *PullSandboxSourceBody, params PullSandboxSourceParams) (PullSandboxSourceRes, error) {
@@ -18311,7 +18353,7 @@ func (c *Client) sendSaveSandboxHarnessConfigChanges(ctx context.Context, reques
 //
 // Writes text and named keys to the terminal, in order, the way typing into an attach does, and
 // counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
-// for an exec with no terminal or closed input.
+// for an exec with no terminal or closed input, or whose program has exited.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
 func (c *Client) SendSandboxExecInput(ctx context.Context, request *SandboxExecInputBody, params SendSandboxExecInputParams) (SendSandboxExecInputRes, error) {
@@ -19642,9 +19684,11 @@ func (c *Client) sendStopSandboxService(ctx context.Context, params StopSandboxS
 //
 // The project's sandbox state changes as server-sent events (ADR 26-10-29-316). An event is sent
 // when a sandbox is created or deleted, and when its existence, its power state, its display state,
-// the state of the program in its primary session, its tags or its name change; its data is a
-// SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its whole
-// project's stream, as it lists its sandboxes (ADR 26-11-01-560).
+// the state of the program in its primary session, its tags, its name, the requests it waits on a
+// person for, the refused credentials shown on it or the harness change it offers change; its data
+// is a SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its
+// whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused
+// credentials.
 // Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in
 // the order the changes committed, and reset. With no cursor the stream begins with the latest event
 // of every sandbox in the project - its current state - and goes on with each change. With a cursor
@@ -21481,9 +21525,10 @@ func (c *Client) sendUpgradeSandbox(ctx context.Context, request *UpgradeSandbox
 // WaitSandboxExec invokes wait-sandbox-exec operation.
 //
 // Blocks until one of the given conditions holds — a named harness hook event from this terminal,
-// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. Every
-// answer carries resumeAfter; a caller waiting longer asks again with it as until.after, so nothing
-// recorded between two calls is missed.
+// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. A
+// terminal whose program has exited answers exit whatever the wait names, since nothing else can
+// hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
+// until.after, so nothing recorded between two calls is missed.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
 func (c *Client) WaitSandboxExec(ctx context.Context, request *SandboxExecWaitBody, params WaitSandboxExecParams) (WaitSandboxExecRes, error) {

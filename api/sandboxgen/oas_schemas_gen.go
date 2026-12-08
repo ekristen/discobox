@@ -2364,6 +2364,98 @@ func (o OptSandboxAgentInventoryScreens) Or(d SandboxAgentInventoryScreens) Sand
 	return d
 }
 
+// NewOptSandboxAgentOOMKillLimit returns new OptSandboxAgentOOMKillLimit with value set to v.
+func NewOptSandboxAgentOOMKillLimit(v SandboxAgentOOMKillLimit) OptSandboxAgentOOMKillLimit {
+	return OptSandboxAgentOOMKillLimit{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentOOMKillLimit is optional SandboxAgentOOMKillLimit.
+type OptSandboxAgentOOMKillLimit struct {
+	Value SandboxAgentOOMKillLimit
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentOOMKillLimit was set.
+func (o OptSandboxAgentOOMKillLimit) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentOOMKillLimit) Reset() {
+	var v SandboxAgentOOMKillLimit
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentOOMKillLimit) SetTo(v SandboxAgentOOMKillLimit) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentOOMKillLimit) Get() (v SandboxAgentOOMKillLimit, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentOOMKillLimit) Or(d SandboxAgentOOMKillLimit) SandboxAgentOOMKillLimit {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxAgentOOMKills returns new OptSandboxAgentOOMKills with value set to v.
+func NewOptSandboxAgentOOMKills(v SandboxAgentOOMKills) OptSandboxAgentOOMKills {
+	return OptSandboxAgentOOMKills{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentOOMKills is optional SandboxAgentOOMKills.
+type OptSandboxAgentOOMKills struct {
+	Value SandboxAgentOOMKills
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentOOMKills was set.
+func (o OptSandboxAgentOOMKills) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentOOMKills) Reset() {
+	var v SandboxAgentOOMKills
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentOOMKills) SetTo(v SandboxAgentOOMKills) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentOOMKills) Get() (v SandboxAgentOOMKills, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentOOMKills) Or(d SandboxAgentOOMKills) SandboxAgentOOMKills {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxAgentProgramStatus returns new OptSandboxAgentProgramStatus with value set to v.
 func NewOptSandboxAgentProgramStatus(v SandboxAgentProgramStatus) OptSandboxAgentProgramStatus {
 	return OptSandboxAgentProgramStatus{
@@ -2726,6 +2818,52 @@ func (o OptSandboxAgentSourceStateWaitingOn) Get() (v SandboxAgentSourceStateWai
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxAgentSourceStateWaitingOn) Or(d SandboxAgentSourceStateWaitingOn) SandboxAgentSourceStateWaitingOn {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxAutostopResumeRequest returns new OptSandboxAutostopResumeRequest with value set to v.
+func NewOptSandboxAutostopResumeRequest(v SandboxAutostopResumeRequest) OptSandboxAutostopResumeRequest {
+	return OptSandboxAutostopResumeRequest{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAutostopResumeRequest is optional SandboxAutostopResumeRequest.
+type OptSandboxAutostopResumeRequest struct {
+	Value SandboxAutostopResumeRequest
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAutostopResumeRequest was set.
+func (o OptSandboxAutostopResumeRequest) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAutostopResumeRequest) Reset() {
+	var v SandboxAutostopResumeRequest
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAutostopResumeRequest) SetTo(v SandboxAutostopResumeRequest) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAutostopResumeRequest) Get() (v SandboxAutostopResumeRequest, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAutostopResumeRequest) Or(d SandboxAutostopResumeRequest) SandboxAutostopResumeRequest {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -3192,6 +3330,52 @@ func (o OptSandboxRuntimeConfigSecretEnv) Or(d SandboxRuntimeConfigSecretEnv) Sa
 	return d
 }
 
+// NewOptSandboxRuntimeConfigSecretMetadata returns new OptSandboxRuntimeConfigSecretMetadata with value set to v.
+func NewOptSandboxRuntimeConfigSecretMetadata(v SandboxRuntimeConfigSecretMetadata) OptSandboxRuntimeConfigSecretMetadata {
+	return OptSandboxRuntimeConfigSecretMetadata{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxRuntimeConfigSecretMetadata is optional SandboxRuntimeConfigSecretMetadata.
+type OptSandboxRuntimeConfigSecretMetadata struct {
+	Value SandboxRuntimeConfigSecretMetadata
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxRuntimeConfigSecretMetadata was set.
+func (o OptSandboxRuntimeConfigSecretMetadata) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxRuntimeConfigSecretMetadata) Reset() {
+	var v SandboxRuntimeConfigSecretMetadata
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxRuntimeConfigSecretMetadata) SetTo(v SandboxRuntimeConfigSecretMetadata) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxRuntimeConfigSecretMetadata) Get() (v SandboxRuntimeConfigSecretMetadata, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxRuntimeConfigSecretMetadata) Or(d SandboxRuntimeConfigSecretMetadata) SandboxRuntimeConfigSecretMetadata {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxServicePortProtocol returns new OptSandboxServicePortProtocol with value set to v.
 func NewOptSandboxServicePortProtocol(v SandboxServicePortProtocol) OptSandboxServicePortProtocol {
 	return OptSandboxServicePortProtocol{
@@ -3637,6 +3821,12 @@ func (s *SandboxAgentAutostopSleep) SetRequestedAt(val time.Time) {
 // sandbox chose.
 // Ref: #/components/schemas/SandboxAgentAutostopStatus
 type SandboxAgentAutostopStatus struct {
+	// Present once the pool has handed the sandbox's power to the control plane, and true when the
+	// sandbox is idle (idle is true) and waiting on a person - its primary terminal's program reports
+	// blocked, or a wait for a credential or trust request's answer is in flight in it. The control
+	// plane powers it down as blocked after fresh confirmation, frozen where its pool can, and answering
+	// the request starts it again.
+	Blocked OptBool `json:"blocked"`
 	// Always true from a sandbox agent that can hand its power to the control plane - report idle, sleep
 	// and wake rather than power itself off. The pool hands it over only to a sandbox that says so (ADR
 	// 26-10-16-337 §8).
@@ -3671,6 +3861,11 @@ type SandboxAgentAutostopStatus struct {
 	// The earliest wake in the future, from ~/.discobox/wake. Present only once the pool has handed the
 	// sandbox's power to the control plane.
 	WakeAt OptDateTime `json:"wakeAt"`
+}
+
+// GetBlocked returns the value of Blocked.
+func (s *SandboxAgentAutostopStatus) GetBlocked() OptBool {
+	return s.Blocked
 }
 
 // GetControlPlanePower returns the value of ControlPlanePower.
@@ -3726,6 +3921,11 @@ func (s *SandboxAgentAutostopStatus) GetWake() OptString {
 // GetWakeAt returns the value of WakeAt.
 func (s *SandboxAgentAutostopStatus) GetWakeAt() OptDateTime {
 	return s.WakeAt
+}
+
+// SetBlocked sets the value of Blocked.
+func (s *SandboxAgentAutostopStatus) SetBlocked(val OptBool) {
+	s.Blocked = val
 }
 
 // SetControlPlanePower sets the value of ControlPlanePower.
@@ -3923,6 +4123,10 @@ type SandboxAgentGitSourceStatus struct {
 	Target    string    `json:"target"`
 	// Whether porcelain output was truncated to the capture limit.
 	Truncated OptBool `json:"truncated"`
+	// Each submodule the box's checkout of this source left uninitialised, and still is, with why. git
+	// status counts an uninitialised submodule as clean, so clean alone does not say the box has
+	// everything the source holds. Absent when every submodule was checked out, or the source has none.
+	UninitializedSubmodules []SandboxAgentUninitializedSubmodule `json:"uninitializedSubmodules"`
 }
 
 // GetAhead returns the value of Ahead.
@@ -4000,6 +4204,11 @@ func (s *SandboxAgentGitSourceStatus) GetTruncated() OptBool {
 	return s.Truncated
 }
 
+// GetUninitializedSubmodules returns the value of UninitializedSubmodules.
+func (s *SandboxAgentGitSourceStatus) GetUninitializedSubmodules() []SandboxAgentUninitializedSubmodule {
+	return s.UninitializedSubmodules
+}
+
 // SetAhead sets the value of Ahead.
 func (s *SandboxAgentGitSourceStatus) SetAhead(val OptInt64) {
 	s.Ahead = val
@@ -4073,6 +4282,11 @@ func (s *SandboxAgentGitSourceStatus) SetTarget(val string) {
 // SetTruncated sets the value of Truncated.
 func (s *SandboxAgentGitSourceStatus) SetTruncated(val OptBool) {
 	s.Truncated = val
+}
+
+// SetUninitializedSubmodules sets the value of UninitializedSubmodules.
+func (s *SandboxAgentGitSourceStatus) SetUninitializedSubmodules(val []SandboxAgentUninitializedSubmodule) {
+	s.UninitializedSubmodules = val
 }
 
 // What a sandbox's list reads answer, posted so that they can be answered while it is not running
@@ -4490,6 +4704,161 @@ func (s *SandboxAgentMeta) SetObservedAt(val time.Time) {
 	s.ObservedAt = val
 }
 
+// One out-of-memory kill. Every field but at is present only where the sandbox agent could attribute
+// it - the process from the kernel log's line for the kill, logged while the agent ran, which in a
+// container is taken only for a process in one of the sandbox's own terminals or commands whose own
+// count of kills rose with it.
+// Ref: #/components/schemas/SandboxAgentOOMKill
+type SandboxAgentOOMKill struct {
+	// When the sandbox agent saw the kill.
+	At time.Time `json:"at"`
+	// The killed process's command name.
+	Command OptString `json:"command"`
+	// Which memory ran out - the box's own (a container's limit, or a machine's memory), or the memory
+	// where a container runs (a pool VM's, or a Docker host's), which other boxes share. Absent for a
+	// limit on a group inside the box.
+	Limit OptSandboxAgentOOMKillLimit `json:"limit"`
+	// The size of the memory that ran out, where the sandbox agent knows it - the total memory where the
+	// box runs. Never set for a container's own limit.
+	LimitBytes OptInt64 `json:"limitBytes"`
+	// The process's ID as the kernel numbers it - in a container, its ID where the container runs.
+	Pid OptInt64 `json:"pid"`
+	// The terminal the process was in.
+	TerminalId OptString `json:"terminalId"`
+}
+
+// GetAt returns the value of At.
+func (s *SandboxAgentOOMKill) GetAt() time.Time {
+	return s.At
+}
+
+// GetCommand returns the value of Command.
+func (s *SandboxAgentOOMKill) GetCommand() OptString {
+	return s.Command
+}
+
+// GetLimit returns the value of Limit.
+func (s *SandboxAgentOOMKill) GetLimit() OptSandboxAgentOOMKillLimit {
+	return s.Limit
+}
+
+// GetLimitBytes returns the value of LimitBytes.
+func (s *SandboxAgentOOMKill) GetLimitBytes() OptInt64 {
+	return s.LimitBytes
+}
+
+// GetPid returns the value of Pid.
+func (s *SandboxAgentOOMKill) GetPid() OptInt64 {
+	return s.Pid
+}
+
+// GetTerminalId returns the value of TerminalId.
+func (s *SandboxAgentOOMKill) GetTerminalId() OptString {
+	return s.TerminalId
+}
+
+// SetAt sets the value of At.
+func (s *SandboxAgentOOMKill) SetAt(val time.Time) {
+	s.At = val
+}
+
+// SetCommand sets the value of Command.
+func (s *SandboxAgentOOMKill) SetCommand(val OptString) {
+	s.Command = val
+}
+
+// SetLimit sets the value of Limit.
+func (s *SandboxAgentOOMKill) SetLimit(val OptSandboxAgentOOMKillLimit) {
+	s.Limit = val
+}
+
+// SetLimitBytes sets the value of LimitBytes.
+func (s *SandboxAgentOOMKill) SetLimitBytes(val OptInt64) {
+	s.LimitBytes = val
+}
+
+// SetPid sets the value of Pid.
+func (s *SandboxAgentOOMKill) SetPid(val OptInt64) {
+	s.Pid = val
+}
+
+// SetTerminalId sets the value of TerminalId.
+func (s *SandboxAgentOOMKill) SetTerminalId(val OptString) {
+	s.TerminalId = val
+}
+
+// Which memory ran out - the box's own (a container's limit, or a machine's memory), or the memory
+// where a container runs (a pool VM's, or a Docker host's), which other boxes share. Absent for a
+// limit on a group inside the box.
+type SandboxAgentOOMKillLimit string
+
+const (
+	SandboxAgentOOMKillLimitBox  SandboxAgentOOMKillLimit = "box"
+	SandboxAgentOOMKillLimitHost SandboxAgentOOMKillLimit = "host"
+)
+
+// AllValues returns all SandboxAgentOOMKillLimit values.
+func (SandboxAgentOOMKillLimit) AllValues() []SandboxAgentOOMKillLimit {
+	return []SandboxAgentOOMKillLimit{
+		SandboxAgentOOMKillLimitBox,
+		SandboxAgentOOMKillLimitHost,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SandboxAgentOOMKillLimit) MarshalText() ([]byte, error) {
+	switch s {
+	case SandboxAgentOOMKillLimitBox:
+		return []byte(s), nil
+	case SandboxAgentOOMKillLimitHost:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SandboxAgentOOMKillLimit) UnmarshalText(data []byte) error {
+	switch SandboxAgentOOMKillLimit(data) {
+	case SandboxAgentOOMKillLimitBox:
+		*s = SandboxAgentOOMKillLimitBox
+		return nil
+	case SandboxAgentOOMKillLimitHost:
+		*s = SandboxAgentOOMKillLimitHost
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// How many processes the kernel's out-of-memory killer has killed in the sandbox this boot, and the
+// last of them.
+// Ref: #/components/schemas/SandboxAgentOOMKills
+type SandboxAgentOOMKills struct {
+	Count int64               `json:"count"`
+	Last  SandboxAgentOOMKill `json:"last"`
+}
+
+// GetCount returns the value of Count.
+func (s *SandboxAgentOOMKills) GetCount() int64 {
+	return s.Count
+}
+
+// GetLast returns the value of Last.
+func (s *SandboxAgentOOMKills) GetLast() SandboxAgentOOMKill {
+	return s.Last
+}
+
+// SetCount sets the value of Count.
+func (s *SandboxAgentOOMKills) SetCount(val int64) {
+	s.Count = val
+}
+
+// SetLast sets the value of Last.
+func (s *SandboxAgentOOMKills) SetLast(val SandboxAgentOOMKill) {
+	s.Last = val
+}
+
 // One candidate process, with cumulative counters for the same reason the
 // sandbox totals carry them. This is a candidate list, not an answer: it is the
 // union of the busiest by cumulative CPU and the largest by resident size, and
@@ -4592,8 +4961,9 @@ func (s *SandboxAgentProcessUsage) SetVirtualBytes(val int64) {
 type SandboxAgentProgramStatus struct {
 	// The stable identifier of the program that reported, such as claude-code.
 	App OptString `json:"app"`
-	// What a blocked program needs from the person. Absent when the program did not say, and for every
-	// other state.
+	// What a blocked program needs from the person - permission, question or auth, as the program said -
+	// or, for the primary terminal of a discobox tagged needs-input or blocked whose program has ended
+	// its turn, that tag. Absent when the program did not say, and for every other state.
 	Kind OptSandboxAgentProgramStatusKind `json:"kind"`
 	// One line the program gave about what it is doing, waiting for, or produced. Control characters are
 	// never present.
@@ -4679,14 +5049,17 @@ func (s *SandboxAgentProgramStatus) SetTitle(val OptString) {
 	s.Title = val
 }
 
-// What a blocked program needs from the person. Absent when the program did not say, and for every
-// other state.
+// What a blocked program needs from the person - permission, question or auth, as the program said -
+// or, for the primary terminal of a discobox tagged needs-input or blocked whose program has ended
+// its turn, that tag. Absent when the program did not say, and for every other state.
 type SandboxAgentProgramStatusKind string
 
 const (
 	SandboxAgentProgramStatusKindPermission SandboxAgentProgramStatusKind = "permission"
 	SandboxAgentProgramStatusKindQuestion   SandboxAgentProgramStatusKind = "question"
 	SandboxAgentProgramStatusKindAuth       SandboxAgentProgramStatusKind = "auth"
+	SandboxAgentProgramStatusKindNeedsInput SandboxAgentProgramStatusKind = "needs-input"
+	SandboxAgentProgramStatusKindBlocked    SandboxAgentProgramStatusKind = "blocked"
 )
 
 // AllValues returns all SandboxAgentProgramStatusKind values.
@@ -4695,6 +5068,8 @@ func (SandboxAgentProgramStatusKind) AllValues() []SandboxAgentProgramStatusKind
 		SandboxAgentProgramStatusKindPermission,
 		SandboxAgentProgramStatusKindQuestion,
 		SandboxAgentProgramStatusKindAuth,
+		SandboxAgentProgramStatusKindNeedsInput,
+		SandboxAgentProgramStatusKindBlocked,
 	}
 }
 
@@ -4706,6 +5081,10 @@ func (s SandboxAgentProgramStatusKind) MarshalText() ([]byte, error) {
 	case SandboxAgentProgramStatusKindQuestion:
 		return []byte(s), nil
 	case SandboxAgentProgramStatusKindAuth:
+		return []byte(s), nil
+	case SandboxAgentProgramStatusKindNeedsInput:
+		return []byte(s), nil
+	case SandboxAgentProgramStatusKindBlocked:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -4723,6 +5102,12 @@ func (s *SandboxAgentProgramStatusKind) UnmarshalText(data []byte) error {
 		return nil
 	case SandboxAgentProgramStatusKindAuth:
 		*s = SandboxAgentProgramStatusKindAuth
+		return nil
+	case SandboxAgentProgramStatusKindNeedsInput:
+		*s = SandboxAgentProgramStatusKindNeedsInput
+		return nil
+	case SandboxAgentProgramStatusKindBlocked:
+		*s = SandboxAgentProgramStatusKindBlocked
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -5774,6 +6159,9 @@ type SandboxAgentStatusResponse struct {
 	// Why the meta file could not be read. Present only when meta is absent.
 	MetaError  OptString `json:"metaError"`
 	ObservedAt time.Time `json:"observedAt"`
+	// The kernel's out-of-memory kills in the sandbox this boot. Absent while there have been none, and
+	// from a sandbox agent that predates it.
+	OomKills OptSandboxAgentOOMKills `json:"oomKills"`
 	// Ports the sandbox serves - the TCP ports its own processes were seen listening on and the UDP
 	// ports they have bound, plus those its services declare. Unlike sources and sessions this is a
 	// snapshot from a standing watcher rather than computed per request, since classifying a port means
@@ -5791,6 +6179,9 @@ type SandboxAgentStatusResponse struct {
 	// The revision of the runtime-config document the sandbox has applied (ADR 0126 §3). Absent while
 	// it has applied none.
 	RuntimeConfigRevision OptInt64 `json:"runtimeConfigRevision"`
+	// Always true from a sandbox agent that takes secret metadata (ADR 26-12-03-730). The pool sends a
+	// runtime-config document's secretMetadata only to a sandbox that says so.
+	SecretMetadata OptBool `json:"secretMetadata"`
 	// Terminal sessions only, live and ended alike - every terminal a record still exists for, typically
 	// just the primary. One-shot execs are not sessions and never appear.
 	Sessions []SandboxAgentSessionStatus `json:"sessions"`
@@ -5830,6 +6221,11 @@ func (s *SandboxAgentStatusResponse) GetObservedAt() time.Time {
 	return s.ObservedAt
 }
 
+// GetOomKills returns the value of OomKills.
+func (s *SandboxAgentStatusResponse) GetOomKills() OptSandboxAgentOOMKills {
+	return s.OomKills
+}
+
 // GetPorts returns the value of Ports.
 func (s *SandboxAgentStatusResponse) GetPorts() []SandboxAgentListeningPort {
 	return s.Ports
@@ -5853,6 +6249,11 @@ func (s *SandboxAgentStatusResponse) GetResources() OptSandboxAgentResourceUsage
 // GetRuntimeConfigRevision returns the value of RuntimeConfigRevision.
 func (s *SandboxAgentStatusResponse) GetRuntimeConfigRevision() OptInt64 {
 	return s.RuntimeConfigRevision
+}
+
+// GetSecretMetadata returns the value of SecretMetadata.
+func (s *SandboxAgentStatusResponse) GetSecretMetadata() OptBool {
+	return s.SecretMetadata
 }
 
 // GetSessions returns the value of Sessions.
@@ -5900,6 +6301,11 @@ func (s *SandboxAgentStatusResponse) SetObservedAt(val time.Time) {
 	s.ObservedAt = val
 }
 
+// SetOomKills sets the value of OomKills.
+func (s *SandboxAgentStatusResponse) SetOomKills(val OptSandboxAgentOOMKills) {
+	s.OomKills = val
+}
+
 // SetPorts sets the value of Ports.
 func (s *SandboxAgentStatusResponse) SetPorts(val []SandboxAgentListeningPort) {
 	s.Ports = val
@@ -5923,6 +6329,11 @@ func (s *SandboxAgentStatusResponse) SetResources(val OptSandboxAgentResourceUsa
 // SetRuntimeConfigRevision sets the value of RuntimeConfigRevision.
 func (s *SandboxAgentStatusResponse) SetRuntimeConfigRevision(val OptInt64) {
 	s.RuntimeConfigRevision = val
+}
+
+// SetSecretMetadata sets the value of SecretMetadata.
+func (s *SandboxAgentStatusResponse) SetSecretMetadata(val OptBool) {
+	s.SecretMetadata = val
 }
 
 // SetSessions sets the value of Sessions.
@@ -5959,12 +6370,117 @@ func (s *SandboxAgentStatusWaitResponse) SetPortsVersion(val string) {
 	s.PortsVersion = val
 }
 
+// Ref: #/components/schemas/SandboxAgentUninitializedSubmodule
+type SandboxAgentUninitializedSubmodule struct {
+	// Why a submodule that was delivered could not be checked out.
+	Error OptString `json:"error"`
+	// The submodule's path from the source's root, slash-separated.
+	Path string `json:"path"`
+	// Why it was left uninitialised: not_checked_out, the client that delivered the source did not have
+	// it checked out, or its repository there lacked the recorded commit; remote_source, the source is a
+	// remote URL, whose submodules are not delivered; not_delivered, the client that delivered the
+	// source delivers no submodules; failed, it was delivered and could not be checked out (error says
+	// why).
+	Reason SandboxAgentUninitializedSubmoduleReason `json:"reason"`
+}
+
+// GetError returns the value of Error.
+func (s *SandboxAgentUninitializedSubmodule) GetError() OptString {
+	return s.Error
+}
+
+// GetPath returns the value of Path.
+func (s *SandboxAgentUninitializedSubmodule) GetPath() string {
+	return s.Path
+}
+
+// GetReason returns the value of Reason.
+func (s *SandboxAgentUninitializedSubmodule) GetReason() SandboxAgentUninitializedSubmoduleReason {
+	return s.Reason
+}
+
+// SetError sets the value of Error.
+func (s *SandboxAgentUninitializedSubmodule) SetError(val OptString) {
+	s.Error = val
+}
+
+// SetPath sets the value of Path.
+func (s *SandboxAgentUninitializedSubmodule) SetPath(val string) {
+	s.Path = val
+}
+
+// SetReason sets the value of Reason.
+func (s *SandboxAgentUninitializedSubmodule) SetReason(val SandboxAgentUninitializedSubmoduleReason) {
+	s.Reason = val
+}
+
+// Why it was left uninitialised: not_checked_out, the client that delivered the source did not have
+// it checked out, or its repository there lacked the recorded commit; remote_source, the source is a
+// remote URL, whose submodules are not delivered; not_delivered, the client that delivered the
+// source delivers no submodules; failed, it was delivered and could not be checked out (error says
+// why).
+type SandboxAgentUninitializedSubmoduleReason string
+
+const (
+	SandboxAgentUninitializedSubmoduleReasonNotCheckedOut SandboxAgentUninitializedSubmoduleReason = "not_checked_out"
+	SandboxAgentUninitializedSubmoduleReasonRemoteSource  SandboxAgentUninitializedSubmoduleReason = "remote_source"
+	SandboxAgentUninitializedSubmoduleReasonNotDelivered  SandboxAgentUninitializedSubmoduleReason = "not_delivered"
+	SandboxAgentUninitializedSubmoduleReasonFailed        SandboxAgentUninitializedSubmoduleReason = "failed"
+)
+
+// AllValues returns all SandboxAgentUninitializedSubmoduleReason values.
+func (SandboxAgentUninitializedSubmoduleReason) AllValues() []SandboxAgentUninitializedSubmoduleReason {
+	return []SandboxAgentUninitializedSubmoduleReason{
+		SandboxAgentUninitializedSubmoduleReasonNotCheckedOut,
+		SandboxAgentUninitializedSubmoduleReasonRemoteSource,
+		SandboxAgentUninitializedSubmoduleReasonNotDelivered,
+		SandboxAgentUninitializedSubmoduleReasonFailed,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SandboxAgentUninitializedSubmoduleReason) MarshalText() ([]byte, error) {
+	switch s {
+	case SandboxAgentUninitializedSubmoduleReasonNotCheckedOut:
+		return []byte(s), nil
+	case SandboxAgentUninitializedSubmoduleReasonRemoteSource:
+		return []byte(s), nil
+	case SandboxAgentUninitializedSubmoduleReasonNotDelivered:
+		return []byte(s), nil
+	case SandboxAgentUninitializedSubmoduleReasonFailed:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SandboxAgentUninitializedSubmoduleReason) UnmarshalText(data []byte) error {
+	switch SandboxAgentUninitializedSubmoduleReason(data) {
+	case SandboxAgentUninitializedSubmoduleReasonNotCheckedOut:
+		*s = SandboxAgentUninitializedSubmoduleReasonNotCheckedOut
+		return nil
+	case SandboxAgentUninitializedSubmoduleReasonRemoteSource:
+		*s = SandboxAgentUninitializedSubmoduleReasonRemoteSource
+		return nil
+	case SandboxAgentUninitializedSubmoduleReasonNotDelivered:
+		*s = SandboxAgentUninitializedSubmoduleReasonNotDelivered
+		return nil
+	case SandboxAgentUninitializedSubmoduleReasonFailed:
+		*s = SandboxAgentUninitializedSubmoduleReasonFailed
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Which power-down the pool is about to carry out, for the sandbox to confirm against what it sees
 // now.
 // Ref: #/components/schemas/SandboxAutostopConfirmRequest
 type SandboxAutostopConfirmRequest struct {
 	// Idle when the sandbox reported itself idle; sleep when it reported an eligible sleep request; exit
-	// when it reported its primary terminal's shell has exited.
+	// when it reported its primary terminal's shell has exited; blocked when it reported itself idle
+	// while waiting on a person.
 	Reason SandboxAutostopConfirmRequestReason `json:"reason"`
 }
 
@@ -5979,13 +6495,15 @@ func (s *SandboxAutostopConfirmRequest) SetReason(val SandboxAutostopConfirmRequ
 }
 
 // Idle when the sandbox reported itself idle; sleep when it reported an eligible sleep request; exit
-// when it reported its primary terminal's shell has exited.
+// when it reported its primary terminal's shell has exited; blocked when it reported itself idle
+// while waiting on a person.
 type SandboxAutostopConfirmRequestReason string
 
 const (
-	SandboxAutostopConfirmRequestReasonIdle  SandboxAutostopConfirmRequestReason = "idle"
-	SandboxAutostopConfirmRequestReasonSleep SandboxAutostopConfirmRequestReason = "sleep"
-	SandboxAutostopConfirmRequestReasonExit  SandboxAutostopConfirmRequestReason = "exit"
+	SandboxAutostopConfirmRequestReasonIdle    SandboxAutostopConfirmRequestReason = "idle"
+	SandboxAutostopConfirmRequestReasonSleep   SandboxAutostopConfirmRequestReason = "sleep"
+	SandboxAutostopConfirmRequestReasonExit    SandboxAutostopConfirmRequestReason = "exit"
+	SandboxAutostopConfirmRequestReasonBlocked SandboxAutostopConfirmRequestReason = "blocked"
 )
 
 // AllValues returns all SandboxAutostopConfirmRequestReason values.
@@ -5994,6 +6512,7 @@ func (SandboxAutostopConfirmRequestReason) AllValues() []SandboxAutostopConfirmR
 		SandboxAutostopConfirmRequestReasonIdle,
 		SandboxAutostopConfirmRequestReasonSleep,
 		SandboxAutostopConfirmRequestReasonExit,
+		SandboxAutostopConfirmRequestReasonBlocked,
 	}
 }
 
@@ -6005,6 +6524,8 @@ func (s SandboxAutostopConfirmRequestReason) MarshalText() ([]byte, error) {
 	case SandboxAutostopConfirmRequestReasonSleep:
 		return []byte(s), nil
 	case SandboxAutostopConfirmRequestReasonExit:
+		return []byte(s), nil
+	case SandboxAutostopConfirmRequestReasonBlocked:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -6022,6 +6543,9 @@ func (s *SandboxAutostopConfirmRequestReason) UnmarshalText(data []byte) error {
 		return nil
 	case SandboxAutostopConfirmRequestReasonExit:
 		*s = SandboxAutostopConfirmRequestReasonExit
+		return nil
+	case SandboxAutostopConfirmRequestReasonBlocked:
+		*s = SandboxAutostopConfirmRequestReasonBlocked
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -6060,6 +6584,24 @@ func (s *SandboxAutostopConfirmation) SetWakeAt(val OptDateTime) {
 	s.WakeAt = val
 }
 
+// The wake a thaw's start was made for, when one was.
+// Ref: #/components/schemas/SandboxAutostopResumeRequest
+type SandboxAutostopResumeRequest struct {
+	// The time of the wake the start that thawed the sandbox was made for, as the control plane judged
+	// it due. Absent for a thaw no wake made.
+	WakeAt OptDateTime `json:"wakeAt"`
+}
+
+// GetWakeAt returns the value of WakeAt.
+func (s *SandboxAutostopResumeRequest) GetWakeAt() OptDateTime {
+	return s.WakeAt
+}
+
+// SetWakeAt sets the value of WakeAt.
+func (s *SandboxAutostopResumeRequest) SetWakeAt(val OptDateTime) {
+	s.WakeAt = val
+}
+
 // What the sandbox did on being told it was thawed.
 // Ref: #/components/schemas/SandboxAutostopResumption
 type SandboxAutostopResumption struct {
@@ -6075,6 +6617,56 @@ func (s *SandboxAutostopResumption) GetWakes() []string {
 
 // SetWakes sets the value of Wakes.
 func (s *SandboxAutostopResumption) SetWakes(val []string) {
+	s.Wakes = val
+}
+
+// The wake a boot's start was made for.
+// Ref: #/components/schemas/SandboxAutostopWakeRequest
+type SandboxAutostopWakeRequest struct {
+	// The time of the wake the start that booted the sandbox was made for, as the control plane judged
+	// it due.
+	WakeAt time.Time `json:"wakeAt"`
+}
+
+// GetWakeAt returns the value of WakeAt.
+func (s *SandboxAutostopWakeRequest) GetWakeAt() time.Time {
+	return s.WakeAt
+}
+
+// SetWakeAt sets the value of WakeAt.
+func (s *SandboxAutostopWakeRequest) SetWakeAt(val time.Time) {
+	s.WakeAt = val
+}
+
+// Where the sandbox put the wakes its boot's start was made for.
+// Ref: #/components/schemas/SandboxAutostopWaking
+type SandboxAutostopWaking struct {
+	// True when the primary terminal's launch carries the wakes in DISCOBOX_WAKE; false when it had
+	// already launched and they were kept as notes for the next start.
+	HandedOver OptBool `json:"handedOver"`
+	// Paths the wakes were moved to, in ~/.discobox/wake/.done/ when handed over and in ~/.
+	// discobox/wake/.next/ otherwise, oldest first. Empty when nothing was pending. Text the sandbox
+	// chose.
+	Wakes []string `json:"wakes"`
+}
+
+// GetHandedOver returns the value of HandedOver.
+func (s *SandboxAutostopWaking) GetHandedOver() OptBool {
+	return s.HandedOver
+}
+
+// GetWakes returns the value of Wakes.
+func (s *SandboxAutostopWaking) GetWakes() []string {
+	return s.Wakes
+}
+
+// SetHandedOver sets the value of HandedOver.
+func (s *SandboxAutostopWaking) SetHandedOver(val OptBool) {
+	s.HandedOver = val
+}
+
+// SetWakes sets the value of Wakes.
+func (s *SandboxAutostopWaking) SetWakes(val []string) {
 	s.Wakes = val
 }
 
@@ -6888,7 +7480,8 @@ func (s *SandboxExecWaitBody) SetUntil(val SandboxExecWaitUntil) {
 // One program status a wait ends on.
 // Ref: #/components/schemas/SandboxExecWaitProgramState
 type SandboxExecWaitProgramState struct {
-	// For blocked, the kind it must be. Absent, any kind.
+	// For blocked, the kind it must be - one the program reports, or needs-input or blocked for the
+	// primary terminal of a discobox tagged so whose program has ended its turn. Absent, any kind.
 	Kind  OptSandboxExecWaitProgramStateKind `json:"kind"`
 	State SandboxExecWaitProgramStateState   `json:"state"`
 }
@@ -6913,13 +7506,16 @@ func (s *SandboxExecWaitProgramState) SetState(val SandboxExecWaitProgramStateSt
 	s.State = val
 }
 
-// For blocked, the kind it must be. Absent, any kind.
+// For blocked, the kind it must be - one the program reports, or needs-input or blocked for the
+// primary terminal of a discobox tagged so whose program has ended its turn. Absent, any kind.
 type SandboxExecWaitProgramStateKind string
 
 const (
 	SandboxExecWaitProgramStateKindPermission SandboxExecWaitProgramStateKind = "permission"
 	SandboxExecWaitProgramStateKindQuestion   SandboxExecWaitProgramStateKind = "question"
 	SandboxExecWaitProgramStateKindAuth       SandboxExecWaitProgramStateKind = "auth"
+	SandboxExecWaitProgramStateKindNeedsInput SandboxExecWaitProgramStateKind = "needs-input"
+	SandboxExecWaitProgramStateKindBlocked    SandboxExecWaitProgramStateKind = "blocked"
 )
 
 // AllValues returns all SandboxExecWaitProgramStateKind values.
@@ -6928,6 +7524,8 @@ func (SandboxExecWaitProgramStateKind) AllValues() []SandboxExecWaitProgramState
 		SandboxExecWaitProgramStateKindPermission,
 		SandboxExecWaitProgramStateKindQuestion,
 		SandboxExecWaitProgramStateKindAuth,
+		SandboxExecWaitProgramStateKindNeedsInput,
+		SandboxExecWaitProgramStateKindBlocked,
 	}
 }
 
@@ -6939,6 +7537,10 @@ func (s SandboxExecWaitProgramStateKind) MarshalText() ([]byte, error) {
 	case SandboxExecWaitProgramStateKindQuestion:
 		return []byte(s), nil
 	case SandboxExecWaitProgramStateKindAuth:
+		return []byte(s), nil
+	case SandboxExecWaitProgramStateKindNeedsInput:
+		return []byte(s), nil
+	case SandboxExecWaitProgramStateKindBlocked:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -6956,6 +7558,12 @@ func (s *SandboxExecWaitProgramStateKind) UnmarshalText(data []byte) error {
 		return nil
 	case SandboxExecWaitProgramStateKindAuth:
 		*s = SandboxExecWaitProgramStateKindAuth
+		return nil
+	case SandboxExecWaitProgramStateKindNeedsInput:
+		*s = SandboxExecWaitProgramStateKindNeedsInput
+		return nil
+	case SandboxExecWaitProgramStateKindBlocked:
+		*s = SandboxExecWaitProgramStateKindBlocked
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -7164,7 +7772,8 @@ type SandboxExecWaitUntil struct {
 	// Count from the last input this route's input operation wrote to the terminal - not what an attach
 	// carries, which includes what a person's own terminal sends unasked - so a wait on what the input
 	// caused misses nothing however late it is made (ADR 26-11-04-204 §4). A terminal never sent input
-	// counts from the start of the wait. Refused beside after.
+	// counts from the start of its current run, whose launch carried its first input. Refused beside
+	// after.
 	FromLastInput OptBool `json:"fromLastInput"`
 	// Harness hook event names from this terminal, such as Stop and Notification. A name matches either
 	// the harness's own event or its canonical (Claude Code) name, so a caller need not know which
@@ -7172,10 +7781,13 @@ type SandboxExecWaitUntil struct {
 	HookEvents []string `json:"hookEvents"`
 	// Program statuses (OSC 7501) to end on. One holds when the program reports, after the point the
 	// wait counts from, a status whose effective state - and for blocked, kind, when given - is one of
-	// these. A state that held before that point does not count.
+	// these. On the primary terminal, a discobox tagged needs-input or blocked whose program has ended
+	// its turn also holds as blocked, from the later of the report and when the discobox was given the
+	// tag; the answer carries the tag as its kind only when the wait named that kind. A state that held
+	// before that point does not count.
 	ProgramStates []SandboxExecWaitProgramState `json:"programStates"`
 	// Neither output nor input for this many seconds, counted from no earlier than the point the wait
-	// counts from.
+	// counts from. Quiet cannot end the wait while the effective program status is working or blocked.
 	QuietSeconds OptInt64 `json:"quietSeconds"`
 }
 
@@ -7433,8 +8045,10 @@ type SandboxFileStat struct {
 	// The canonical path with source symlinks resolved, when its target exists.
 	ResolvedPath OptString `json:"resolvedPath"`
 	// Size in bytes.
-	Size int64           `json:"size"`
-	Type SandboxFileType `json:"type"`
+	Size int64 `json:"size"`
+	// Relative paths skipped by an archive import.
+	SkippedCopyPaths []string        `json:"skippedCopyPaths"`
+	Type             SandboxFileType `json:"type"`
 	// An opaque tag that changes whenever the content does. A write may name it to replace only what was
 	// read. A link's is the version of what it points to, which a read or a write of it reaches.
 	Version string `json:"version"`
@@ -7483,6 +8097,11 @@ func (s *SandboxFileStat) GetResolvedPath() OptString {
 // GetSize returns the value of Size.
 func (s *SandboxFileStat) GetSize() int64 {
 	return s.Size
+}
+
+// GetSkippedCopyPaths returns the value of SkippedCopyPaths.
+func (s *SandboxFileStat) GetSkippedCopyPaths() []string {
+	return s.SkippedCopyPaths
 }
 
 // GetType returns the value of Type.
@@ -7538,6 +8157,11 @@ func (s *SandboxFileStat) SetResolvedPath(val OptString) {
 // SetSize sets the value of Size.
 func (s *SandboxFileStat) SetSize(val int64) {
 	s.Size = val
+}
+
+// SetSkippedCopyPaths sets the value of SkippedCopyPaths.
+func (s *SandboxFileStat) SetSkippedCopyPaths(val []string) {
+	s.SkippedCopyPaths = val
 }
 
 // SetType sets the value of Type.
@@ -7727,7 +8351,12 @@ type SandboxRuntimeConfig struct {
 	// The sandbox's secret-bound environment, env name to sentinel. Sentinels only; a resolved value
 	// never reaches a sandbox.
 	SecretEnv OptSandboxRuntimeConfigSecretEnv `json:"secretEnv"`
-	Sources   []SandboxRuntimeConfigSource     `json:"sources"`
+	// Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the
+	// credential (ADR 26-12-03-730). A variable whose secret records neither is absent. Sent only to a
+	// sandbox whose status advertised secretMetadata, because an older agent refuses the whole document
+	// over a field it does not know.
+	SecretMetadata OptSandboxRuntimeConfigSecretMetadata `json:"secretMetadata"`
+	Sources        []SandboxRuntimeConfigSource          `json:"sources"`
 }
 
 // GetAgent returns the value of Agent.
@@ -7753,6 +8382,11 @@ func (s *SandboxRuntimeConfig) GetRevision() int64 {
 // GetSecretEnv returns the value of SecretEnv.
 func (s *SandboxRuntimeConfig) GetSecretEnv() OptSandboxRuntimeConfigSecretEnv {
 	return s.SecretEnv
+}
+
+// GetSecretMetadata returns the value of SecretMetadata.
+func (s *SandboxRuntimeConfig) GetSecretMetadata() OptSandboxRuntimeConfigSecretMetadata {
+	return s.SecretMetadata
 }
 
 // GetSources returns the value of Sources.
@@ -7783,6 +8417,11 @@ func (s *SandboxRuntimeConfig) SetRevision(val int64) {
 // SetSecretEnv sets the value of SecretEnv.
 func (s *SandboxRuntimeConfig) SetSecretEnv(val OptSandboxRuntimeConfigSecretEnv) {
 	s.SecretEnv = val
+}
+
+// SetSecretMetadata sets the value of SecretMetadata.
+func (s *SandboxRuntimeConfig) SetSecretMetadata(val OptSandboxRuntimeConfigSecretMetadata) {
+	s.SecretMetadata = val
 }
 
 // SetSources sets the value of Sources.
@@ -8063,6 +8702,21 @@ func (s *SandboxRuntimeConfigSecretEnv) init() SandboxRuntimeConfigSecretEnv {
 	return m
 }
 
+// Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the
+// credential (ADR 26-12-03-730). A variable whose secret records neither is absent. Sent only to a
+// sandbox whose status advertised secretMetadata, because an older agent refuses the whole document
+// over a field it does not know.
+type SandboxRuntimeConfigSecretMetadata map[string]SandboxSecretMetadata
+
+func (s *SandboxRuntimeConfigSecretMetadata) init() SandboxRuntimeConfigSecretMetadata {
+	m := *s
+	if m == nil {
+		m = map[string]SandboxSecretMetadata{}
+		*s = m
+	}
+	return m
+}
+
 // One of the sandbox's sources as the pool sees it. The sandbox clones each source that has an
 // origin onto its target and reports how far it got on its status (sourceStates); how it is checked
 // out is the create-time placement in sandbox.json (ADR 0126 §4).
@@ -8145,6 +8799,36 @@ func (s *SandboxRuntimeConfigSource) SetSlug(val string) {
 // SetTarget sets the value of Target.
 func (s *SandboxRuntimeConfigSource) SetTarget(val OptString) {
 	s.Target = val
+}
+
+// What a bound credential was recorded to be, without being it. The Go type is sandboxconfig.
+// SecretMetadata.
+// Ref: #/components/schemas/SandboxSecretMetadata
+type SandboxSecretMetadata struct {
+	// What the grant may do, as recorded with the credential.
+	Scopes []string `json:"scopes"`
+	// The plan or account kind the grant belongs to.
+	SubscriptionType OptString `json:"subscriptionType"`
+}
+
+// GetScopes returns the value of Scopes.
+func (s *SandboxSecretMetadata) GetScopes() []string {
+	return s.Scopes
+}
+
+// GetSubscriptionType returns the value of SubscriptionType.
+func (s *SandboxSecretMetadata) GetSubscriptionType() OptString {
+	return s.SubscriptionType
+}
+
+// SetScopes sets the value of Scopes.
+func (s *SandboxSecretMetadata) SetScopes(val []string) {
+	s.Scopes = val
+}
+
+// SetSubscriptionType sets the value of SubscriptionType.
+func (s *SandboxSecretMetadata) SetSubscriptionType(val OptString) {
+	s.SubscriptionType = val
 }
 
 // A service the sandbox's primary source declares under .discobox/services, together with the state
@@ -8961,11 +9645,16 @@ func (s *SandboxToolsResponse) SetTools(val []SandboxTool) {
 	s.Tools = val
 }
 
-// Run identity and group membership. Every field is optional; omitting the
-// whole object means the image's own user. On sandbox create
-// this defines the sandbox.json default user, and on exec create it
+// Run identity and group membership. Every field is optional. On sandbox
+// create this defines the sandbox.json default user, and on exec create it
 // overrides that user for one exec — the same fields mean the same thing at
-// both layers.
+// both layers. Omitted on exec create, the exec runs as the sandbox's user.
+// Omitted on sandbox create, or sent with no fields, the sandbox gets an
+// ordinary account rather than the image's own user: on Linux, `discobox`
+// with uid and gid 1000 and home /home/discobox; on macOS and Windows, the
+// template's own account. A sandbox runs as root only when asked to, with
+// uid 0. A create that needs this default on a pool that has not yet said
+// which operating system its sandboxes run is refused with 503, to retry.
 // Sandbox create is stricter, because it names the account the sandbox
 // creates: a user that gives name or homeDirectory must give uid, and each
 // id must be one the sandbox's guest gives an ordinary account. On Linux,

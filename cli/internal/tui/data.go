@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/cli/internal/attention"
 	"github.com/discobox-ai/discobox/cli/internal/requestrole"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
@@ -184,6 +185,9 @@ type GitState struct {
 	Branch string
 	Commit string // head, short
 	Dirty  bool   // uncommitted content in the working tree
+	// Partial marks a working tree missing submodules the box never got,
+	// which git calls clean.
+	Partial bool
 }
 
 // Port is one TCP port a sandbox serves — observed listening, or declared by a
@@ -396,11 +400,12 @@ type Sandbox struct {
 	// HarnessConfigPending reports a captured local settings or credential change.
 	HarnessConfigPending bool
 
-	// PowerDown says why a stopped or paused discobox is down, when it powered
-	// itself down ("stopped while idle"):
-	// what the row says under the cursor in place of its name. Empty for one a
+	// Down says why a stopped or paused discobox is down, when the server
+	// says: it powered itself down ("stopped while idle"), or a restart of its
+	// pool's VM stopped it. It is what the row says under the cursor in place
+	// of its name, and changes nothing else on the row. Empty for one a
 	// person stopped, or that went down any other way.
-	PowerDown string
+	Down string
 	// HarnessConfigCandidate is that change's candidate ID, as the box reports
 	// it: what names the occurrence the harness-changes band is about, so
 	// dismissing it holds only until the box captures a different change.
@@ -613,12 +618,15 @@ type SecretRejection struct {
 
 // occurrence names this refusal among others: the credential, where it was
 // refused, and when that was first seen — a refusal cleared and seen again is
-// a new one. It is what a dismissal of the band remembers.
+// a new one. It is what a dismissal of the band remembers, and what the bell
+// and `discobox notify` tell apart (attention.RefusalName).
 func (r SecretRejection) occurrence() string {
-	return r.SecretID + "\x00" + r.Host + "\x00" + r.FirstSeen.UTC().Format(time.RFC3339Nano)
+	return attention.RefusalName(r.SecretID, r.Host, r.FirstSeen)
 }
 
-// harnessOwned reports whether configuring a harness again is the remedy.
+// harnessOwned reports whether the refused credential is a harness's shared
+// login, replaced by signing in again in a box and saving the change rather
+// than from the band (ADR 26-12-01-379 §5).
 func (r SecretRejection) harnessOwned() bool { return r.HarnessConfigID != "" }
 
 // name is what to call the refused credential on one line: the variable it
@@ -632,6 +640,13 @@ func (r SecretRejection) name() string {
 		return r.SecretName
 	}
 	return r.SecretID
+}
+
+// Notice is the refusal on one line: the credential, by the name the band
+// gives it, and the host that refused it. `discobox notify` says it
+// (ADR 26-12-02-939 §2).
+func (r SecretRejection) Notice() string {
+	return "credential " + r.name() + " refused by " + r.Host
 }
 
 // Pool is one of the project's pools, as the run options' Pool row offers it.
@@ -1016,6 +1031,8 @@ func (s Sandbox) changes() string {
 		return "dirty"
 	case s.ahead():
 		return "ready"
+	case s.Git.Known && s.Git.Partial:
+		return "partial"
 	case s.Git.Known:
 		return "clean"
 	default:
@@ -1216,6 +1233,13 @@ type Addresses struct {
 // sandbox resolves it to the current primary session — and relaunches one that
 // has stopped — so the workspace never has to know its concrete id.
 const ExecPrimary = "primary"
+
+// ListFocus names the one box List reads afresh: the box the window is
+// looking at, on the server Sandbox.Server names.
+type ListFocus struct {
+	Server string
+	ID     string
+}
 
 // Listing is what one refresh of the list found: the discoboxes, and the
 // servers that were asked and did not answer, whose discoboxes are missing
@@ -2182,7 +2206,19 @@ type DataSource interface {
 	// (ADR 0116 §4). It is polled, so it answers with what the servers have
 	// said rather than waiting on every one of them: the same rows may come
 	// back twice, and a server that is slow is listed when it answers.
-	List(ctx context.Context) (Listing, error)
+	//
+	// focus is the box the window is looking at, which is read afresh on
+	// every call however the rest is kept: what no event carries — its
+	// title, its diff stat, its ports — is current for the box on screen
+	// (ADR 26-12-03-793 §2). The zero focus reads none.
+	List(ctx context.Context, focus ListFocus) (Listing, error)
+
+	// ListingChanged is told, without content, each time the listing has
+	// moved since it was last read: a box's event arrived on a server's
+	// stream (ADR 26-12-03-793 §1). The window reads the listing then
+	// rather than on its next beat. Nil when nothing tells it, and the beat
+	// is all there is.
+	ListingChanged() <-chan struct{}
 
 	// Resources is what Discobox has on this machine and what it is using of
 	// it, polled on the same beat as List. It is separate from List because it
@@ -2283,8 +2319,9 @@ type DataSource interface {
 
 	// PushSources sends this machine's new commits into the origin repositories
 	// the discobox's push-delivered sources fetch from — the transport
-	// `discobox push` performs, with no flags (ADR 0058 §5, ADR 26-09-05-008 §3 on
-	// automatic push). Nothing in the discobox moves: it gains origin/<branch>,
+	// `discobox push` performs, with no flags, for a push-delivered source (ADR
+	// 0058 §5, ADR 26-09-05-008 §3 on automatic push); a remote source, which that
+	// command refreshes, is not refreshed here (ADR 26-11-24-142 §2). Nothing in the discobox moves: it gains origin/<branch>,
 	// and whoever is working in it rebases when they choose.
 	//
 	// held names, per source slug, a commit whose push has already failed.
@@ -2616,9 +2653,10 @@ type DataSource interface {
 	// itself.
 	ApproveCredentialRequest(ctx context.Context, server string, approval Approval) error
 
-	// DenyCredentialRequest answers a request no. It is a complete answer, not
-	// a dismissal: the asking agent is waiting on one.
-	DenyCredentialRequest(ctx context.Context, server, requestID string) error
+	// DenyCredentialRequest answers a request no, with the person's message to
+	// the box that asked, empty for none. It is a complete answer, not a
+	// dismissal: the asking agent is waiting on one.
+	DenyCredentialRequest(ctx context.Context, server, requestID, message string) error
 
 	// RefreshSecret writes a new value for a token, answering its refresh
 	// request: running the renewal's command here for it, or sending the value
@@ -2630,12 +2668,23 @@ type DataSource interface {
 
 	// ApproveTrustRequest answers a trust request yes, pinning the chosen
 	// certificate for the asking discobox alone (ADR 0149).
-	DecideAdoptionRequest(ctx context.Context, server, requestID string, approve bool) error
-	DecideAPIAccessRequest(ctx context.Context, server, requestID string, approve bool) error
 	ApproveTrustRequest(ctx context.Context, server string, approval TrustApproval) error
 
-	// DenyTrustRequest answers a trust request no.
-	DenyTrustRequest(ctx context.Context, server, requestID string) error
+	// DenyTrustRequest answers a trust request no, with the person's message
+	// to the box that asked, empty for none.
+	DenyTrustRequest(ctx context.Context, server, requestID, message string) error
+
+	// ApproveAdoptionRequest lets the asking box lead the child it named;
+	// DenyAdoptionRequest refuses it, with the person's message, empty for
+	// none.
+	ApproveAdoptionRequest(ctx context.Context, server, requestID string) error
+	DenyAdoptionRequest(ctx context.Context, server, requestID, message string) error
+
+	// ApproveAPIAccessRequest turns on the asking box's discobox API access;
+	// DenyAPIAccessRequest refuses it, with the person's message, empty for
+	// none.
+	ApproveAPIAccessRequest(ctx context.Context, server, requestID string) error
+	DenyAPIAccessRequest(ctx context.Context, server, requestID, message string) error
 }
 
 // routes is every route a credential request asks for, its use part's then
@@ -2701,3 +2750,14 @@ type BindingDecision struct {
 	// one took, and that secret's name (ADR 26-11-19-927 §8).
 	SecretName, ReplacedID, ReplacedSecret string
 }
+
+// ErrDenyMessageNotKept is what a deny with a message answers when the request
+// was denied but the server did not keep the message: one from before denial
+// messages, whose deny routes take no body. The denial stands; the box was
+// told only that it was denied.
+var ErrDenyMessageNotKept = errors.New("the server did not keep the message (it predates denial messages), so the box was told only that it was denied")
+
+// ErrDenyMessageUnconfirmed is what a deny with a message answers when the
+// request was denied but reading it back to check the message failed. The
+// denial stands; whether the box got the message is not known.
+var ErrDenyMessageUnconfirmed = errors.New("the request could not be read back to check that the message was kept")

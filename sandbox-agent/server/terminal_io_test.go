@@ -3,57 +3,36 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
+	"github.com/discobox-ai/discobox/sandbox-agent/execs/execstest"
+	"github.com/discobox-ai/discobox/sandbox-agent/meta"
+	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 	agentstore "github.com/discobox-ai/discobox/sandbox-agent/store"
 	"github.com/discobox-ai/discobox/sandbox-agent/terminal"
+	"github.com/discobox-ai/x/shorttmp"
 )
 
 // A wait on hook events answers with the first hook the caller named, recorded
 // after the wait began or after the resume point it was given, and every
 // answer carries a resume point from which nothing is missed (ADR 0137 §3).
 func TestWaitAnswersWithTheNamedHook(t *testing.T) {
-	publicKey, signToken := sandboxAgentTestSigner(t)
-	st := openAgentStore(t)
-	runner := &sandboxAgentFakeRunner{}
-	cfg := testConfigWithRunner(t, publicKey, runner)
-	cfg.Store = st
-	cfg.ExecAuditRecorder = nil
-	cfg.Resources.SampleInterval = time.Hour
-	router, err := NewRouter(cfg)
-	if err != nil {
-		t.Fatalf("new router: %v", err)
-	}
-	execManager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
-		WorkingRoot: cfg.WorkingRoot,
-		RuntimeDir:  cfg.RuntimeDir,
-		Units:       runner,
-		Audit:       st,
-		Env:         map[string]string{"PATH": "/usr/bin"},
-	})
-	if err != nil {
-		t.Fatalf("new exec manager: %v", err)
-	}
-	service, err := terminal.NewService(terminal.ServiceConfig{
-		Execs:       execManager,
-		Harness:     cfg.Harness,
-		WorkingRoot: cfg.WorkingRoot,
-		RuntimeDir:  cfg.RuntimeDir,
-		Units:       runner,
-		Installer:   cfg.Installer,
-	})
-	if err != nil {
-		t.Fatalf("new terminal service: %v", err)
-	}
-	term, err := service.Create(context.Background(), terminal.CreateRequest{})
-	if err != nil {
-		t.Fatalf("create terminal: %v", err)
-	}
+	st, term, wait := newTerminalWaitFixture(t, true)
 	record := func(event string) agentstore.HarnessHookRecord {
 		t.Helper()
 		hook, err := st.RecordHarnessHook(context.Background(), agentstore.HarnessHookRecord{TerminalID: term.ID, Provider: "claude", Event: event})
@@ -61,25 +40,6 @@ func TestWaitAnswersWithTheNamedHook(t *testing.T) {
 			t.Fatalf("record hook: %v", err)
 		}
 		return hook
-	}
-	type result struct {
-		Reason      string `json:"reason"`
-		ResumeAfter string `json:"resumeAfter"`
-		Hook        struct {
-			ID    string `json:"id"`
-			Event string `json:"event"`
-		} `json:"hook"`
-	}
-	wait := func(body string) (int, result) {
-		t.Helper()
-		resp := httptest.NewRecorder()
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/projects/project-1/sandboxes/sandbox-1/execs/"+term.ID+"/wait", strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+signToken("project-1", "sandbox-1", "worker-1", ScopeExecRead))
-		router.ServeHTTP(resp, req)
-		var out result
-		_ = json.Unmarshal(resp.Body.Bytes(), &out)
-		return resp.Code, out
 	}
 
 	// Recorded while the wait is under way: a hook not named is passed over.
@@ -125,5 +85,293 @@ func TestWaitAnswersWithTheNamedHook(t *testing.T) {
 	// both (ADR 26-11-04-204 §4).
 	if code, _ := wait(`{"until":{"hookEvents":["Stop"],"after":"` + got.ResumeAfter + `","fromLastInput":true},"timeoutSeconds":1}`); code != http.StatusBadRequest {
 		t.Fatalf("wait after a point and from the last input = %d, want 400", code)
+	}
+}
+
+// A wait on a terminal whose program has exited answers exit, whatever it
+// waited for and wherever it counts from: it will never go quiet, report or
+// run a hook again. Here its shim is gone, as after the post-exit linger;
+// during the linger the shim answers the same.
+func TestWaitOnAnEndedTerminalAnswersExit(t *testing.T) {
+	_, _, wait := newTerminalWaitFixture(t, false)
+	for _, until := range []string{
+		`{"exit":true}`,
+		`{"quietSeconds":1}`,
+		`{"programStates":[{"state":"idle"}]}`,
+		`{"hookEvents":["Stop"]}`,
+		`{"quietSeconds":1,"fromLastInput":true}`,
+		`{"hookEvents":["Stop"],"fromLastInput":true}`,
+	} {
+		code, got := wait(`{"until":` + until + `,"timeoutSeconds":5}`)
+		if code != http.StatusOK || got.Reason != "exit" {
+			t.Errorf("wait until %s = %d %+v, want exit", until, code, got)
+		}
+	}
+}
+
+// terminalWaitResult is the part of a terminal wait's answer these tests read.
+type terminalWaitResult struct {
+	Reason      string `json:"reason"`
+	ResumeAfter string `json:"resumeAfter"`
+	Hook        struct {
+		ID    string `json:"id"`
+		Event string `json:"event"`
+	} `json:"hook"`
+}
+
+// newTerminalWaitFixture is an agent router with one terminal made through it,
+// and a call of that terminal's wait. Its shim is execstest's stand-in.
+// Running, the shim holds every wait until it runs out: a program that runs on
+// and has not gone quiet. Otherwise its program exited at once and its unit
+// was stopped, so the shim is gone too, as after the post-exit linger.
+func newTerminalWaitFixture(t *testing.T, running bool) (*agentstore.Store, execs.Exec, func(body string) (int, terminalWaitResult)) {
+	t.Helper()
+	publicKey, signToken := sandboxAgentTestSigner(t)
+	st := openAgentStore(t)
+	runner := execstest.NewUnits(t)
+	if !running {
+		exitCode := int64(0)
+		runner.Exit = &exitCode
+	}
+	cfg := testConfigWithRunner(t, publicKey, runner)
+	// The stand-in shim binds a Unix socket under the runtime directory, and a
+	// test-named temp path outruns the socket path limit on some hosts.
+	cfg.RuntimeDir = filepath.Join(shorttmp.Dir(t), "rt")
+	cfg.Store = st
+	cfg.ExecAuditRecorder = nil
+	cfg.Resources.SampleInterval = time.Hour
+	router, err := NewRouter(cfg)
+	if err != nil {
+		t.Fatalf("new router: %v", err)
+	}
+	execManager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
+		WorkingRoot: cfg.WorkingRoot,
+		RuntimeDir:  cfg.RuntimeDir,
+		Units:       runner,
+		Audit:       st,
+		Env:         map[string]string{"PATH": "/usr/bin"},
+	})
+	if err != nil {
+		t.Fatalf("new exec manager: %v", err)
+	}
+	service, err := terminal.NewService(terminal.ServiceConfig{
+		Execs:       execManager,
+		Harness:     cfg.Harness,
+		WorkingRoot: cfg.WorkingRoot,
+		RuntimeDir:  cfg.RuntimeDir,
+		Units:       runner,
+		Installer:   cfg.Installer,
+	})
+	if err != nil {
+		t.Fatalf("new terminal service: %v", err)
+	}
+	term, err := service.Create(context.Background(), terminal.CreateRequest{})
+	if err != nil {
+		t.Fatalf("create terminal: %v", err)
+	}
+	if term, err = execManager.Start(context.Background(), term.ID); err != nil {
+		t.Fatalf("start terminal: %v", err)
+	}
+	if !running {
+		if err := runner.Stop(context.Background(), term.Unit); err != nil {
+			t.Fatalf("stop terminal unit: %v", err)
+		}
+	}
+	wait := func(body string) (int, terminalWaitResult) {
+		t.Helper()
+		resp := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/projects/project-1/sandboxes/sandbox-1/execs/"+term.ID+"/wait", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+signToken("project-1", "sandbox-1", "worker-1", ScopeExecRead))
+		router.ServeHTTP(resp, req)
+		var out terminalWaitResult
+		_ = json.Unmarshal(resp.Body.Bytes(), &out)
+		return resp.Code, out
+	}
+	return st, term, wait
+}
+
+// A wait on the primary terminal of a box tagged as waiting ends on blocked
+// once the program has ended its turn, counted from the later of its report
+// and the tag; a working program, an untagged box, or a status that began
+// before the wait counts from, does not end it, and nor does a request the
+// derived status does not match. The tag's kind is answered only to a wait
+// that named it (ADR 26-12-04-064 §3).
+func TestWaitingMatch(t *testing.T) {
+	reported := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	before, after := reported.Add(-time.Minute), reported.Add(time.Minute)
+	blocked := []shimruntime.ProgramMatch{{State: programstatus.Blocked}}
+	needsInput := []shimruntime.ProgramMatch{{State: programstatus.Blocked, Kind: programstatus.NeedsInput}}
+	question := []shimruntime.ProgramMatch{{State: programstatus.Blocked, Kind: programstatus.Question}}
+	tagged := map[string]string{"needs-input": ""}
+	for name, tc := range map[string]struct {
+		program  []shimruntime.ProgramMatch
+		state    programstatus.State
+		tags     map[string]string
+		taggedAt time.Time
+		since    time.Time
+		ends     bool
+		kind     programstatus.Kind
+	}{
+		"blocked, idle and tagged":            {blocked, programstatus.Idle, tagged, before, before, true, ""},
+		"blocked:needs-input, done":           {needsInput, programstatus.Done, tagged, before, before, true, programstatus.NeedsInput},
+		"blocked and blocked:needs-input":     {append(blocked, needsInput...), programstatus.Idle, tagged, before, before, true, programstatus.NeedsInput},
+		"blocked:blocked tag":                 {[]shimruntime.ProgramMatch{{State: programstatus.Blocked, Kind: programstatus.TaggedBlocked}}, programstatus.Idle, map[string]string{"blocked": ""}, before, before, true, programstatus.TaggedBlocked},
+		"tagged after the wait began":         {blocked, programstatus.Idle, tagged, after, reported, true, ""},
+		"reported and tagged before since":    {blocked, programstatus.Idle, tagged, before, reported, false, ""},
+		"working":                             {blocked, programstatus.Working, tagged, after, before, false, ""},
+		"untagged":                            {blocked, programstatus.Idle, nil, after, before, false, ""},
+		"another kind asked for":              {question, programstatus.Idle, tagged, after, before, false, ""},
+		"the program's own blocked is shim's": {blocked, programstatus.Blocked, tagged, after, before, false, ""},
+	} {
+		got := waitingMatch(tc.program, programstatus.Status{State: tc.state, ReportedAt: reported}, tc.tags, tc.taggedAt, tc.since)
+		switch {
+		case !tc.ends && got != nil:
+			t.Errorf("%s: waitingMatch = %+v, want none", name, got)
+		case tc.ends && (got == nil || got.State != programstatus.Blocked || got.Kind != tc.kind):
+			t.Errorf("%s: waitingMatch = %+v, want blocked with kind %q", name, got, tc.kind)
+		}
+	}
+}
+
+// The shim answers a waiting box's idle report the moment its program ends
+// its turn, which is the moment the box becomes blocked: a wait naming both
+// finished and blocked is answered blocked for it, and one naming only
+// finished keeps the program's idle (ADR 26-12-04-064 §3).
+func TestWaitingStatusJudgesTheShimsAnswer(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, sandboxmeta.RelativePath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"tags": {"needs-input": ""}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := &handler{meta: meta.New(home, meta.Owner{})}
+	since := time.Now().UTC().Add(-time.Hour)
+	idle := &programstatus.Status{State: programstatus.Idle, ReportedAt: time.Now().UTC()}
+	finishedOrBlocked := []shimruntime.ProgramMatch{{State: programstatus.Idle}, {State: programstatus.Done}, {State: programstatus.Blocked, Kind: programstatus.NeedsInput}}
+	got := h.waitingStatus(context.Background(), "exec-1", finishedOrBlocked, since, idle)
+	if got == nil || got.State != programstatus.Blocked || got.Kind != programstatus.NeedsInput {
+		t.Fatalf("waitingStatus = %+v, want blocked:needs-input in place of the shim's idle", got)
+	}
+	if got := h.waitingStatus(context.Background(), "exec-1", []shimruntime.ProgramMatch{{State: programstatus.Idle}}, since, idle); got != nil {
+		t.Fatalf("waitingStatus = %+v for a wait naming only idle, want none", got)
+	}
+}
+
+// primaryRunCommand makes this test binary the primary runner
+// (`discobox-primary-run`), as the agent's binary is under that name.
+const primaryRunCommand = "primary-run"
+
+// runTestShim is the agent's exec-shim entry point without the transcript
+// store, as execs' own tests run it.
+func runTestShim(args []string) int {
+	parsed, err := execs.ParseShimArgs(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if parsed.Lifetime != nil {
+		if err := execs.HoldLifetime(*parsed.Lifetime); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := execs.RunShim(ctx, parsed.Config); err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// A harness that ends at start, before anyone waits on it, is what the
+// default wait finds: a terminal never sent input counts from the start of
+// its run, so the runner's report of the exit, made before the wait, ends it
+// (#1889). Counting from the call instead, the wait would hold until its
+// timeout on a harness that will never report again.
+func TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the primary runner is Linux's")
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey, signToken := sandboxAgentTestSigner(t)
+	// Short: a shim's socket lives here, and a test machine's temp directory
+	// can be past a socket path's limit.
+	runtimeDir := shorttmp.Dir(t)
+	units := execs.NewSupervisor(filepath.Join(runtimeDir, "supervisor"))
+	cfg := testConfigWithRunner(t, publicKey, units)
+	cfg.RuntimeDir = runtimeDir
+	cfg.ExecAuditRecorder = nil
+	cfg.Resources.SampleInterval = time.Hour
+	router, err := NewRouter(cfg)
+	if err != nil {
+		t.Fatalf("new router: %v", err)
+	}
+	// The test config's working root is a sandbox's, which a test machine
+	// need not have: the exec runs in a directory of the test's own.
+	workdir := t.TempDir()
+	manager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
+		WorkingRoot: workdir,
+		RuntimeDir:  runtimeDir,
+		Units:       units,
+		Env:         map[string]string{"PATH": os.Getenv("PATH")},
+	})
+	if err != nil {
+		t.Fatalf("new exec manager: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	created, err := manager.Create(ctx, execs.CreateRequest{
+		Shell:          true,
+		Workdir:        workdir,
+		StartupCommand: []string{self, primaryRunCommand, workdir, "sh", "-c", "echo 'error: unknown option' >&2; exit 1"},
+		TTY:            true,
+		Rows:           10,
+		Cols:           80,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() { _ = units.Stop(context.Background(), created.Unit) })
+	if _, err := manager.Start(ctx, created.ID); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	// The harness has ended and said so before the wait is made.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if status, err := manager.ProgramStatus(ctx, created.ID); err == nil && status != nil && status.State == "error" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the runner never reported the harness's exit")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	resp := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/projects/project-1/sandboxes/sandbox-1/execs/"+created.ID+"/wait",
+		strings.NewReader(`{"until":{"programStates":[{"state":"idle"},{"state":"done"},{"state":"error"}],"fromLastInput":true},"timeoutSeconds":3}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+signToken("project-1", "sandbox-1", "worker-1", ScopeExecRead))
+	router.ServeHTTP(resp, req)
+	var got struct {
+		Reason        string `json:"reason"`
+		ProgramStatus struct {
+			State string `json:"state"`
+			Msg   string `json:"msg"`
+		} `json:"programStatus"`
+	}
+	_ = json.Unmarshal(resp.Body.Bytes(), &got)
+	if resp.Code != http.StatusOK || got.Reason != "program" || got.ProgramStatus.State != "error" || got.ProgramStatus.Msg != "the harness exited with status 1" {
+		t.Fatalf("wait = %d %s, want the harness's exit, reported before the wait", resp.Code, resp.Body.String())
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
+	"github.com/discobox-ai/discobox/pkg/health"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/devbundles"
@@ -105,6 +106,9 @@ type Options struct {
 	// for, which a project follows until it sets its own. Zero leaves the
 	// package default (24h) in force.
 	ArchiveRetention time.Duration
+	// DefaultPoolProfiling makes the default pool, when it is first seeded,
+	// with profiling on (ADR 26-11-24-418 §3).
+	DefaultPoolProfiling bool
 	// ServerPeerID is this server's own peer ID, which names it in the address
 	// a sandbox is started with. Empty when the server does not listen on iroh,
 	// where that address would reach nothing; sandboxes then get none.
@@ -188,8 +192,8 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 		assetService.ResolveRelease(ctx)
 	})
 	// Every sandbox is pinned to the platform and the agent the release
-	// names, and a stopped one follows them when a reference resolves
-	// somewhere new (ADR 26-10-16-423 §7, ADR 26-10-24-953 §2). A pool's box
+	// names, and a stopped one becomes eligible to follow them when a
+	// reference resolves somewhere new (ADR 26-10-16-423 §7, ADR 26-10-24-953 §2). A pool's box
 	// is placed with the agent and its bundles, and applies a moved one in
 	// place at its next reconcile, which a move asks for.
 	sandboxService.SetReleaseBundles(assetService)
@@ -197,7 +201,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	assetService.OnReleaseMoved(func(ctx context.Context) {
 		reconcileEveryPool(ctx, store, poolControlPlane, "a release bundle moved")
 		if err := sandboxService.UpgradeReleaseSandboxes(ctx); err != nil {
-			slog.WarnContext(ctx, "a release bundle moved but stopped sandboxes were not upgraded", "error", err)
+			slog.WarnContext(ctx, "a release bundle moved but the sandbox upgrade sweep failed", "error", err)
 		}
 		// A sandbox from before bundles waits on them to be pinned to.
 		if err := sandboxService.PinUndeliveredSandboxes(ctx); err != nil {
@@ -303,7 +307,7 @@ func (s *Service) Start(ctx context.Context) error {
 
 // Stop shuts down the reconcile engine, waiting for in-flight reconciles, then
 // the asset service's background work, waiting until nothing writes its blob
-// store, then closes every provider.
+// store, and the secret service's token renewals, then closes every provider.
 //
 // Provider close is what releases a backend's own resources -- for wslc, the
 // COM session whose lifetime is the pool VM's. Losing the handle when the
@@ -315,12 +319,14 @@ func (s *Service) Start(ctx context.Context) error {
 // provider, and closing underneath it would fail the operation rather than let
 // it finish. The asset service stops after it for the same reason: a
 // reconcile may be fetching a bundle a pool's box is placed with.
+// The secret service waits for an OAuth token renewal in flight, which may
+// have spent the refresh token stored and must store the one that replaced it.
 func (s *Service) Stop(ctx context.Context) error {
 	var err error
 	if s.engine != nil {
 		err = s.engine.Stop(ctx)
 	}
-	err = errors.Join(err, s.assets.Stop(ctx))
+	err = errors.Join(err, s.assets.Stop(ctx), s.secrets.Stop(ctx))
 	s.SandboxProviderManager().Shutdown()
 	return err
 }
@@ -341,6 +347,11 @@ func (s *Service) registerReconcilers() error {
 	if err := s.engine.Register(store.BindingExpiryResourceType, s.secrets.NewBindingExpiryReconciler()); err != nil {
 		return err
 	}
+	// Clears the refusals nothing has seen lately, which sandbox events carry
+	// (ADR 26-12-02-358 §1).
+	if err := s.engine.Register(secrets.RejectionExpiryResourceType, s.secrets.NewRejectionExpiryReconciler()); err != nil {
+		return err
+	}
 	return s.poolControlPlane.RegisterJobs(s.SandboxProviderManager(), s.Service)
 }
 
@@ -349,13 +360,17 @@ func (s *Service) SandboxProviderManager() *sandbox.ProviderManager {
 }
 
 // PoolsUpgrading counts the pools this run has not yet brought onto its agent,
-// which the health endpoint waits on (ADR 26-11-14-624).
+// which the health endpoint waits on (ADR 26-11-14-624), with the last error
+// of each that has one, by name (ADR 26-12-02-231).
 func (s *Service) PoolsUpgrading(ctx context.Context) services.PoolUpgrades {
 	pending := s.poolControlPlane.Upgrades().Pending(ctx)
 	count := services.PoolUpgrades{Upgrading: len(pending)}
 	for _, pool := range pending {
 		if pool.Draining {
 			count.Draining++
+		}
+		if pool.Error != "" {
+			count.Errors = append(count.Errors, health.PoolError{Pool: pool.Name, Error: pool.Error})
 		}
 	}
 	return count

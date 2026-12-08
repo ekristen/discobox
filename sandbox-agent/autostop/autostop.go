@@ -21,6 +21,11 @@
 // once, whatever else is attached or held. Quitting the harness is not an
 // exit, because the shell it was typed into is still running (ADR 0027).
 //
+// An idle sandbox waiting on a person — its primary's program reports
+// blocked, or a wait for a credential or trust answer is in flight through its
+// credentials relay — is a reason of its own, blocked (ADR 26-12-02-054): the
+// pool freezes it where it can, as it does a sleep, and the answer wakes it.
+//
 // Sleep and wake are files, as leases are: a file in the sleep directory asks
 // to sleep after a minimum grace and bounded primary-working deferral
 // (ADR 26-11-04-746), and a file in the wake
@@ -36,6 +41,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -43,7 +49,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/sandbox-agent/approvalwait"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 )
 
@@ -78,6 +86,10 @@ const (
 	// starts or thaws the sandbox (ADR 26-11-17-583). A note asks for no
 	// start, and its leading "." keeps it from being read as a wake.
 	WakeNextDir = ".next"
+	// BlockedNote is the note for the next start a confirmed blocked
+	// power-down leaves in WakeNextDir: what the sandbox was waiting on, and
+	// how to resume the wait (ADR 26-12-02-054 §4).
+	BlockedNote = "blocked"
 	// DefaultControlPlaneMarker exists while the control plane holds the
 	// sandbox's power, so a process in the sandbox — discobox-power above all
 	// — can tell whether a wake will be acted on (ADR 26-10-16-337 §8). It is
@@ -91,8 +103,8 @@ const (
 )
 
 // ErrNotConfirmed refuses a power-down the sandbox does not see a reason for
-// now: it is no longer idle, no sleep request is pending, or its primary
-// terminal is running again.
+// now: it is no longer idle, no sleep request is pending, its primary
+// terminal is running again, or it is (or is no longer) waiting on a person.
 var ErrNotConfirmed = errors.New("the sandbox does not confirm the power-down")
 
 // Reason is why the control plane is powering the sandbox down.
@@ -104,6 +116,8 @@ const (
 	// ReasonExit is the primary terminal's shell having exited
 	// (ADR 26-11-16-372).
 	ReasonExit Reason = "exit"
+	// ReasonBlocked is idle while waiting on a person (ADR 26-12-02-054).
+	ReasonBlocked Reason = "blocked"
 )
 
 // Owner is who the wake directory's handed-over files belong to: the run user,
@@ -126,6 +140,9 @@ type Config struct {
 	// it: a live one when there is one, else the latest. Nil, or false, is no
 	// primary, which never powers anything down.
 	Primary func() (execs.Exec, bool)
+	// Waits are the waits for a person's answer in flight through the
+	// sandbox's credentials relay. Nil is none.
+	Waits *approvalwait.Tracker
 	// LeaseDir defaults to DefaultLeaseDir.
 	LeaseDir string
 	// SleepDir defaults to DefaultSleepDir.
@@ -166,6 +183,7 @@ type Policy struct {
 	execs         func() []execs.Exec
 	primaryStatus func() (*programstatus.Status, error)
 	primary       func() (execs.Exec, bool)
+	waits         *approvalwait.Tracker
 	leaseDir      string
 	sleepDir      string
 	wakeDir       string
@@ -224,6 +242,10 @@ type State struct {
 	// Idle is at or past StopsAt with no sleep pending. Pending sleep owns
 	// power-down so idle cannot bypass its grace or working deferral.
 	Idle bool
+	// Blocked is Idle while waiting on a person (waitingOnPerson): the
+	// power-down it asks for is blocked rather than idle (ADR 26-12-02-054 §2).
+	// Like Idle it is reported only while ControlPlanePower is set.
+	Blocked bool
 	// Sleep is the latest pending request, only once eligible to sleep.
 	Sleep Request
 	// PrimaryExitedAt is when the primary terminal's latest run ended, while
@@ -280,6 +302,7 @@ func New(cfg Config) *Policy {
 		execs:              cfg.Execs,
 		primaryStatus:      cfg.PrimaryStatus,
 		primary:            cfg.Primary,
+		waits:              cfg.Waits,
 		leaseDir:           cfg.LeaseDir,
 		sleepDir:           cfg.SleepDir,
 		wakeDir:            cfg.WakeDir,
@@ -456,7 +479,33 @@ func (p *Policy) Evaluate(now time.Time) State {
 		}
 	}
 	state.PrimaryExitedAt, _ = p.primaryExited()
+	if state.Idle {
+		state.Blocked = p.waitingOnPerson(now).waiting()
+	}
 	return state
+}
+
+// personWait is what the sandbox is waiting on a person for: the waits in
+// flight through its credentials relay, and whether its primary's program
+// reports blocked.
+type personWait struct {
+	waits         []approvalwait.Wait
+	primaryReport bool
+}
+
+func (w personWait) waiting() bool { return w.primaryReport || len(w.waits) > 0 }
+
+// waitingOnPerson reads, now, whether the sandbox waits on a person's answer
+// (ADR 26-12-02-054 §1). A primary status that cannot be read says nothing
+// either way, and the relay's waits still count.
+func (p *Policy) waitingOnPerson(now time.Time) personWait {
+	out := personWait{waits: p.waits.InFlight(now)}
+	if p.primaryStatus != nil {
+		if status, err := p.primaryStatus(); err == nil && status != nil {
+			out.primaryReport = status.State == programstatus.Blocked
+		}
+	}
+	return out
 }
 
 // primaryExited reports when the primary terminal's latest run ended, if it
@@ -555,8 +604,21 @@ func (p *Policy) Confirm(reason Reason) (Request, error) {
 			return Request{}, ErrNotConfirmed
 		}
 	case ReasonIdle:
-		if !p.Evaluate(now).Idle {
+		// Waiting on a person is blocked's to power down, which the pool
+		// freezes: an idle stop asked for on a status from before the wait
+		// began would lose it (ADR 26-12-02-054 §2).
+		if state := p.Evaluate(now); !state.Idle || state.Blocked {
 			return Request{}, ErrNotConfirmed
+		}
+	case ReasonBlocked:
+		state := p.Evaluate(now)
+		if !state.Blocked {
+			return Request{}, ErrNotConfirmed
+		}
+		// Best effort: a note that cannot be written loses the account of
+		// the wait, not the wait, which the answer still wakes.
+		if err := p.writeBlockedNote(p.waitingOnPerson(now)); err != nil {
+			p.logger.Warn("autostop blocked note", "error", err)
 		}
 	case ReasonSleep:
 		pending := ReadRequests(p.sleepDir)
@@ -582,6 +644,96 @@ func (p *Policy) Confirm(reason Reason) (Request, error) {
 		pending.At = truncated.Add(time.Second)
 	}
 	return pending, nil
+}
+
+// writeBlockedNote leaves the note for the next start a blocked power-down
+// carries (ADR 26-12-02-054 §4): a boot hands it to the relaunched harness,
+// whose wait the stop ended, and a thaw sets it aside unread. It replaces an
+// earlier one, which an earlier power-down's start never handed over.
+//
+// The wake directory is the run user's, and this runs as root: every
+// directory it makes there is given to the run user, so discobox-power can
+// still write a wake or a note in it, and the note is staged under a dot name
+// and renamed into place through an os.Root, as discobox-power writes one, so
+// a reader never sees it half written and a link planted below the wake
+// directory leads nowhere outside it.
+func (p *Policy) writeBlockedNote(wait personWait) error {
+	if p.wakeDir == "" {
+		return nil
+	}
+	var note strings.Builder
+	note.WriteString("This box powered down while waiting on a person")
+	if len(wait.waits) == 0 {
+		note.WriteString(": its primary terminal's program reported blocked.\n")
+	} else {
+		note.WriteString(" to answer:\n")
+		for _, w := range wait.waits {
+			fmt.Fprintf(&note, "- %s %s; resume the wait with: discobox-access wait %s %s\n", w.Kind, w.ID, w.Kind, w.ID)
+		}
+	}
+	if err := p.makeWakeDir(p.wakeDir); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(p.wakeDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.Mkdir(WakeNextDir, 0o755); err == nil {
+		if err := p.chownWake(root, WakeNextDir); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	staged, err := fsdurable.CreateIn(root, path.Join(WakeNextDir, BlockedNote), 0o644)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = staged.Discard() }()
+	if _, err := staged.WriteString(note.String()); err != nil {
+		return err
+	}
+	if err := staged.Chmod(0o644); err != nil {
+		return err
+	}
+	if p.wakeOwner != nil {
+		if err := staged.Chown(p.wakeOwner.UID, p.wakeOwner.GID); err != nil {
+			return err
+		}
+	}
+	return staged.Commit()
+}
+
+// makeWakeDir makes dir and any parent it lacks, giving each one it makes to
+// the run user: a box that never set a wake has no ~/.discobox/wake.
+func (p *Policy) makeWakeDir(dir string) error {
+	if _, err := os.Lstat(dir); err == nil {
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := p.makeWakeDir(filepath.Dir(dir)); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return nil
+		}
+		return err
+	}
+	if p.wakeOwner == nil {
+		return nil
+	}
+	return os.Lchown(dir, p.wakeOwner.UID, p.wakeOwner.GID)
+}
+
+// chownWake gives name, in the wake directory, to the run user.
+func (p *Policy) chownWake(root *os.Root, name string) error {
+	if p.wakeOwner == nil {
+		return nil
+	}
+	return root.Lchown(name, p.wakeOwner.UID, p.wakeOwner.GID)
 }
 
 // TakeDueWakes moves every wake whose time has come, and every note for the
@@ -617,65 +769,154 @@ func (p *Policy) TakeDueWakes() ([]string, error) {
 // start, and a note left waiting would reach a later boot's harness stale.
 // It returns the moved files' paths, oldest first.
 //
+// wakeAt is the wake the thaw's start was made for, as the control plane
+// judged it due, or zero for a thaw no wake made (ADR 26-12-05-903 §2). A
+// wake is due by the later of it and the sandbox's own clock: a pool whose
+// clock runs behind the control plane's thaws the sandbox for a wake not yet
+// due by the sandbox's, and left in place it would undo the next sleep.
+//
 // A thaw is a start for the idle clock, as the agent's own start is for a
 // boot: the freeze stopped every terminal and client from counting, and the
 // wall clock ran on through it, so without this a sandbox frozen past its
 // idle timeout would be idle the moment it thawed.
-func (p *Policy) Resumed() ([]string, error) {
+func (p *Policy) Resumed(wakeAt time.Time) ([]string, error) {
 	if p == nil {
 		return nil, nil
 	}
+	now := p.now().UTC()
 	p.mu.Lock()
-	p.seen.consider(p.now().UTC(), "resumed from a suspend")
+	p.seen.consider(now, "resumed from a suspend")
 	p.mu.Unlock()
 	if p.wakeDir == "" {
 		return nil, nil
 	}
-	paths, err := p.setAsideDueWakes()
+	dueBy := now
+	if start := startDueBy(wakeAt); start.After(dueBy) {
+		dueBy = start
+	}
+	paths, err := p.setAside(p.dueWakes(dueBy), true, filepath.Join(p.wakeDir, WakeDoneDir))
 	if err != nil {
 		return paths, err
 	}
-	p.logger.Info("sandbox resumed from a suspend", "setAside", len(paths))
+	p.logger.Info("sandbox resumed from a suspend", "setAside", len(paths), "wakeAt", wakeAt)
 	return paths, nil
+}
+
+// Woken is the pool telling the sandbox that the start which booted it was
+// made for the wake at wakeAt, as the control plane judged it due (ADR
+// 26-12-05-903 §3). The boot set aside only the wakes due by the sandbox's own
+// clock (TakeDueWakes); one that clock, running behind the control plane's,
+// did not find due is taken now, every wake still pending that is due by
+// wakeAt. Left in place, it would be returned by the next power-down's
+// confirmation and undo the next sleep.
+//
+// handOver offers the taken wakes' paths to the boot's handover and reports
+// whether the primary's launch will still carry them. When it will, they are
+// in WakeDoneDir, as a boot leaves the wakes it hands over. When the primary
+// already launched without them, they are moved on into WakeNextDir as notes
+// for the next start instead: no longer asking for a start, so the next sleep
+// is kept, and handed to the harness by whatever next starts the sandbox —
+// late, rather than never (ADR 26-10-16-337 §7). It returns where the wakes
+// ended up, oldest first.
+func (p *Policy) Woken(wakeAt time.Time, handOver func([]string) bool) ([]string, error) {
+	if p == nil || p.wakeDir == "" || wakeAt.IsZero() {
+		return nil, nil
+	}
+	wakes := p.dueWakes(startDueBy(wakeAt))
+	if len(wakes) == 0 {
+		return nil, nil
+	}
+	// Oldest first, as setAside orders them, so paths[i] is wakes[i].
+	sort.SliceStable(wakes, func(i, j int) bool { return wakes[i].At.Before(wakes[j].At) })
+	paths, err := p.setAside(wakes, false, filepath.Join(p.wakeDir, WakeDoneDir))
+	if err != nil {
+		return paths, err
+	}
+	if handOver != nil && handOver(paths) {
+		p.logger.Info("sandbox woken for a wake its clock had not reached; handed to the primary's launch", "wakes", paths, "wakeAt", wakeAt)
+		return paths, nil
+	}
+	done := filepath.Join(p.wakeDir, WakeDoneDir)
+	handed := make([]move, len(paths))
+	for i, path := range paths {
+		handed[i] = move{Request{At: wakes[i].At, Name: filepath.Base(path)}, done}
+	}
+	notes, err := p.setAside(handed, false, filepath.Join(p.wakeDir, WakeNextDir))
+	if err != nil {
+		return notes, err
+	}
+	p.logger.Info("sandbox woken for a wake its clock had not reached, after its primary launched; kept as notes for the next start", "notes", notes, "wakeAt", wakeAt)
+	return notes, nil
 }
 
 // setAsideDueWakes moves every wake whose time has come, and every note for
 // the next start, into WakeDoneDir and returns the moved files' paths, oldest
-// first. A note keeps its name there unless a wake moved in the same pass
-// already took it (a pending "sleep" wake and a later "sleep" note), when it
-// takes the first free "<name>.<n>": one pass never moves two files onto one
-// path, so nothing it hands over is lost.
+// first.
 func (p *Policy) setAsideDueWakes() ([]string, error) {
-	now := p.now().UTC()
-	type move struct {
-		Request
-		dir string
+	return p.setAside(p.dueWakes(p.now().UTC()), true, filepath.Join(p.wakeDir, WakeDoneDir))
+}
+
+// startDueBy is the latest wake time a start made for the wake at wakeAt was
+// made for. The control plane's time crosses the API as RFC 3339 whole seconds
+// (the confirmation, its wake_at, the start's wakeAt), while a wake file is
+// dated to the nanosecond (discobox-power --in). Confirm rounds up, so a wake
+// is at or before the time it confirmed; an older agent's confirmation was
+// truncated, and its wake falls inside that second. Either way the line is the
+// end of wakeAt's second. Zero for a start no wake made.
+func startDueBy(wakeAt time.Time) time.Time {
+	if wakeAt.IsZero() {
+		return time.Time{}
 	}
+	return wakeAt.UTC().Truncate(time.Second).Add(time.Second - time.Nanosecond)
+}
+
+// move is one file to set aside: its name and mtime, and the directory it is
+// in.
+type move struct {
+	Request
+	dir string
+}
+
+// dueWakes is every wake in the wake directory due by dueBy.
+func (p *Policy) dueWakes(dueBy time.Time) []move {
 	var due []move
 	for _, wake := range p.wakes() {
-		if !wake.At.After(now) {
+		if !wake.At.After(dueBy) {
 			due = append(due, move{wake, p.wakeDir})
 		}
 	}
-	next := filepath.Join(p.wakeDir, WakeNextDir)
-	for _, note := range ReadRequests(next) {
-		due = append(due, move{note, next})
+	return due
+}
+
+// setAside moves due, and with notes every note for the next start, into
+// target, a directory inside the wake directory, and returns the moved files'
+// paths, oldest first. A wake moved from the wake directory keeps its name;
+// wakes in one directory never share one, so their names are reserved first.
+// Any other file takes the first free "<name>.<n>" when a file moved before it
+// in the same pass has its name, or, moved anywhere but WakeDoneDir, when one
+// already there has it: a pass never moves two files onto one path, and never
+// replaces a note still waiting for the next start, so nothing it hands over
+// is lost.
+func (p *Policy) setAside(due []move, notes bool, target string) ([]string, error) {
+	if notes {
+		next := filepath.Join(p.wakeDir, WakeNextDir)
+		for _, note := range ReadRequests(next) {
+			due = append(due, move{note, next})
+		}
 	}
 	if len(due) == 0 {
 		return nil, nil
 	}
 	sort.SliceStable(due, func(i, j int) bool { return due[i].At.Before(due[j].At) })
-	done := filepath.Join(p.wakeDir, WakeDoneDir)
-	if err := os.MkdirAll(done, 0o755); err != nil {
+	if err := os.MkdirAll(target, 0o755); err != nil {
 		return nil, err
 	}
 	if p.wakeOwner != nil {
-		if err := os.Lchown(done, p.wakeOwner.UID, p.wakeOwner.GID); err != nil {
+		if err := os.Lchown(target, p.wakeOwner.UID, p.wakeOwner.GID); err != nil {
 			return nil, err
 		}
 	}
-	// Every wake's own name is reserved first: wakes in one directory never
-	// share a name, so only a note can have to step aside.
+	intoDone := target == filepath.Join(p.wakeDir, WakeDoneDir)
 	taken := make(map[string]bool, len(due))
 	for _, m := range due {
 		if m.dir == p.wakeDir {
@@ -686,18 +927,24 @@ func (p *Policy) setAsideDueWakes() ([]string, error) {
 	for _, m := range due {
 		name := m.Name
 		if m.dir != p.wakeDir {
-			for n := 1; taken[name]; n++ {
+			for n := 1; taken[name] || (!intoDone && present(filepath.Join(target, name))); n++ {
 				name = fmt.Sprintf("%s.%d", m.Name, n)
 			}
 			taken[name] = true
 		}
-		target := filepath.Join(done, name)
-		if err := os.Rename(filepath.Join(m.dir, m.Name), target); err != nil {
+		dest := filepath.Join(target, name)
+		if err := os.Rename(filepath.Join(m.dir, m.Name), dest); err != nil {
 			return paths, fmt.Errorf("hand over wake %s: %w", m.Name, err)
 		}
-		paths = append(paths, target)
+		paths = append(paths, dest)
 	}
 	return paths, nil
+}
+
+// present reports whether something is at path, a link included.
+func present(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
 
 // wakes reads the wake directory, which holds none when it is not configured.
@@ -790,6 +1037,12 @@ func (p *Policy) Run(ctx context.Context) {
 			p.logger.Info("sandbox asked to sleep, powering off", "request", state.Sleep.Name)
 		} else if !state.Idle {
 			continue
+		} else if state.Blocked {
+			// Without the control plane nothing can freeze it or wake it on
+			// the answer: it stops as an idle sandbox does.
+			p.logger.Info("sandbox idle while waiting on a person, powering off",
+				"idleTimeout", state.IdleTimeout,
+				"lastActivityAt", state.LastActivityAt)
 		} else {
 			p.logger.Info("sandbox idle, powering off",
 				"idleTimeout", state.IdleTimeout,

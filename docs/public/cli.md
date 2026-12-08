@@ -34,6 +34,7 @@ discobox [flags]
 | --git-credentials | strategy |  | Git credential &#96;strategy&#96;: ask, lend, local, or secret:NAME (the project secret NAME pulls the source); overrides git.credentials in client.yaml (default ask) |
 | --help, -h | bool | false | help for discobox Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --version, -v | bool | false | print the client and server versions Value when passed without an argument: true. |
@@ -54,6 +55,7 @@ discobox admin [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for admin Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -73,6 +75,7 @@ discobox admin api [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for api Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -111,6 +114,7 @@ discobox admin api serve [flags]
 | --help, -h | bool | false | help for serve Value when passed without an argument: true. |
 | --listen | string |  | listen on &#96;ADDRESS&#96;, unix:///PATH or a loopback http://127.0.0.1:PORT; defaults to api.sock in the CLI's state directory |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -130,6 +134,7 @@ discobox admin audit [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for audit Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -186,6 +191,7 @@ Examples:
 | --name | string |  | Only lookups of this name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --pool | string |  | Only lookups answered by this pool |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only lookups from this long ago (e.g. 1h) or since this RFC 3339 time |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -216,6 +222,7 @@ discobox admin audit execs [DISCOBOX] [flags]
 | --help, -h | bool | false | help for execs Value when passed without an argument: true. |
 | --limit | int | 1000 | Maximum number of events to return |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only events from this long ago (e.g. 1h) or since this RFC 3339 time |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -261,6 +268,7 @@ Examples:
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --pool | string |  | Pool that recorded an http_ or dns_ record, when the discobox is gone and cannot name it |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -291,6 +299,7 @@ discobox admin audit hooks [DISCOBOX] [flags]
 | --help, -h | bool | false | help for hooks Value when passed without an argument: true. |
 | --limit | int | 1000 | Maximum number of hooks to return |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --provider | string |  | Only hooks from this harness provider, such as claude-code |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only hooks from this long ago (e.g. 1h) or since this RFC 3339 time |
@@ -350,6 +359,7 @@ Examples:
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --part | string | response | With --body, which recording: response, request or stream |
 | --pool | string |  | Only requests proxied by this pool |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only requests from this long ago (e.g. 1h) or since this RFC 3339 time |
 | --status | string |  | Only responses with this status: 404, a class such as 5xx, or a range such as 400-499 |
@@ -404,6 +414,7 @@ Examples:
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --limit | int | 1000 | Maximum number of records to read |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only records from this long ago (e.g. 1h) or since this RFC 3339 time |
@@ -446,6 +457,7 @@ Examples:
 | --help, -h | bool | false | help for refresh Value when passed without an argument: true. |
 | --limit | int | 1000 | Maximum number of events to return |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --secret | string |  | Only asks for a new value of this secret, by name or ID |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only events from this long ago (e.g. 1h) or since this RFC 3339 time |
@@ -474,6 +486,7 @@ Aliases: bindings.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for binding Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -560,6 +573,7 @@ discobox admin binding create --secret SECRET --target-kind KIND [--target ID] [
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --policy | FILE |  | A credential policy FILE; repeat to merge routes. Following --policy-arg flags belong to this file |
 | --policy-arg | NAME=VALUE |  | An argument NAME=VALUE for the preceding --policy; repeat for more |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | delivery |  | Hand over the value itself: env, or file for a file whose path is in the variable; left out, a sentinel |
 | --replaces | string |  | Rebind the variable from the discobox's own binding of another secret that delivers it now, by ID: its use goes, a delegation it also holds stays |
 | --route | stringArray | [] | A route narrowing the secret's, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]; one per flag, repeat for more |
@@ -592,6 +606,7 @@ discobox admin binding events [--binding BINDING_ID] [--secret SECRET] [--since 
 | --help, -h | bool | false | help for events Value when passed without an argument: true. |
 | --limit | int64 | 0 | Maximum number of events to return |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --secret | string |  | Only events of bindings of this secret, by name or ID |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only events from this long ago (e.g. 1h) or since this RFC 3339 time |
@@ -613,6 +628,7 @@ discobox admin binding get BINDING_ID [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -635,6 +651,7 @@ Aliases: list.
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --parent | string |  | Only bindings handed on under this delegate binding |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --secret | string |  | Only bindings of this secret, by name or ID |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
@@ -660,6 +677,7 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -733,6 +751,7 @@ discobox admin binding update BINDING_ID [--route ROUTE]... [--clear-route] [--f
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --policy | FILE |  | A credential policy FILE; repeat to merge routes. Following --policy-arg flags belong to this file |
 | --policy-arg | NAME=VALUE |  | An argument NAME=VALUE for the preceding --policy; repeat for more |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | delivery |  | Hand over the value itself (env, or file), or a sentinel again (none) |
 | --route | stringArray | [] | Replace its routes with these, each [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]; one per flag, repeat for more |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
@@ -757,6 +776,7 @@ Aliases: boxes.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for box Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -788,7 +808,7 @@ may set only to hosts its own passthrough covers. On an update,
 ~~~~
 
 ```text
-discobox admin box create --name NAME [flags]
+discobox admin box create [--name NAME] [flags]
 ```
 
 | Flag | Type | Default | Description |
@@ -817,6 +837,7 @@ discobox admin box create --name NAME [flags]
 | --no-project-skills | bool | false | Leave the project's skills repositories (discobox admin skills) out of this discobox. Otherwise they are added ahead of any --skills, which win on a skill of the same name Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --pool | string |  | Pool to schedule the discobox into |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --prompt | stringArray | [] | Prompt argument the harness should run; repeat to pass multiple argv tokens, preserving the caller's exact tokens |
 | --secret, -s | stringArray | [] | A secret to store and bind as KEY: KEY reads $KEY from this shell, KEY=@FILE reads a file, KEY=VALUE takes the value itself (it then sits in shell history and the process list); add @HOST to send it to HOST alone, else it is sent anywhere. A value or path holding an @ ends with one. Repeat for more. A stored secret is bound with --bind |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
@@ -882,6 +903,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for export Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --stop | bool | false | Stop the discobox first, and leave it stopped Value when passed without an argument: true. |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -902,6 +924,7 @@ discobox admin box get DISCOBOX [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -944,6 +967,7 @@ Examples:
 | --name | string |  | Name for the new discobox (default: the name it had) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --pool | string |  | Pool to place it in (default: the destination project's default pool) |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -965,6 +989,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -988,6 +1013,7 @@ discobox admin box pause DISCOBOX [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for pause Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1020,6 +1046,7 @@ discobox admin box purge DISCOBOX_ID... [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for purge Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1053,6 +1080,7 @@ discobox admin box repair DISCOBOX [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for repair Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1085,6 +1113,7 @@ discobox admin box reprovision DISCOBOX [flags]
 | --help, -h | bool | false | help for reprovision Value when passed without an argument: true. |
 | --no-wait | bool | false | Return once the run has started, without following it Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1124,6 +1153,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for resources Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1144,6 +1174,7 @@ discobox admin box restart DISCOBOX [flags]
 | --force | bool | false | Force restart if supported Value when passed without an argument: true. |
 | --help, -h | bool | false | help for restart Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1175,7 +1206,7 @@ on as and its "result", or its "error". A failure still makes the command fail.
 discobox admin box rm DISCOBOX_ID... [flags]
 ```
 
-Aliases: delete, remove.
+Aliases: delete, remove, archive.
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -1183,6 +1214,7 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1203,6 +1235,7 @@ discobox admin box start DISCOBOX [flags]
 | --force | bool | false | Force start if supported Value when passed without an argument: true. |
 | --help, -h | bool | false | help for start Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1223,6 +1256,7 @@ discobox admin box stop DISCOBOX [flags]
 | --force | bool | false | Force stop if supported Value when passed without an argument: true. |
 | --help, -h | bool | false | help for stop Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1269,6 +1303,7 @@ Examples:
 | --name | string |  | Name for the new discobox (default: the name it had) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --pool | string |  | Pool to place it in (default: the destination project's default pool) |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --to | string |  | Registered server, or an address, to move the discobox to |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -1296,6 +1331,7 @@ discobox admin box unarchive DISCOBOX_ID... [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for unarchive Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1354,6 +1390,7 @@ discobox admin box update DISCOBOX [flags]
 | --help, -h | bool | false | help for update Value when passed without an argument: true. |
 | --name | string |  | Discobox name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1383,6 +1420,7 @@ discobox admin box upgrade DISCOBOX [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for upgrade Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1404,6 +1442,7 @@ Aliases: execs.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for exec Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1427,6 +1466,7 @@ discobox admin exec create [flags] [DISCOBOX] [--] [COMMAND [ARG...]]
 | --help, -h | bool | false | help for create Value when passed without an argument: true. |
 | --interactive, -i | bool | false | Send stdin to the command, which otherwise gets none; with -t, the local terminal goes raw Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --shell | bool | false | Run the discobox user's login shell instead of a command; the discobox resolves which shell that is Value when passed without an argument: true. |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -1452,6 +1492,7 @@ discobox admin exec logs DISCOBOX EXEC_ID [flags]
 | --help, -h | bool | false | help for logs Value when passed without an argument: true. |
 | --include-input | bool | false | Include input bytes as well as exec output Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1473,6 +1514,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -1505,6 +1547,7 @@ Aliases: gateways.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for gateway Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1524,6 +1567,7 @@ discobox admin gateway get NAME [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1545,6 +1589,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -1571,6 +1616,7 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1612,6 +1658,7 @@ Examples:
 | --help, -h | bool | false | help for set Value when passed without an argument: true. |
 | --match | string |  | The requests to route: an http(s) URL of an origin and a path prefix |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --remove-header | stringArray | [] | Remove a header the discobox sent: NAME (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --set-header | stringArray | [] | Set a header, replacing the discobox's value: NAME=VALUE (repeatable) |
@@ -1636,6 +1683,7 @@ Aliases: harnesses.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for harness Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1655,6 +1703,7 @@ discobox admin harness changes DISCOBOX [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for changes Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1679,6 +1728,7 @@ discobox admin harness create [flags]
 | --help, -h | bool | false | help for create Value when passed without an argument: true. |
 | --name | string |  | Harness config name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --slug | string |  | Stable, URL-safe identifier used to select this harness (e.g. codex); defaults to the definition ID or a slug derived from the name |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -1699,6 +1749,7 @@ discobox admin harness discard DISCOBOX CANDIDATE [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for discard Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1725,6 +1776,7 @@ discobox admin harness edit HARNESS PATH [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for edit Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1744,6 +1796,7 @@ discobox admin harness get HARNESS [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1765,6 +1818,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -1786,6 +1840,7 @@ discobox admin harness reconsider DISCOBOX CANDIDATE [flags]
 | --help, -h | bool | false | help for reconsider Value when passed without an argument: true. |
 | --keep-file | stringArray | [] | Portable file path whose local change should be retained (repeatable) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --replace-credential | stringArray | [] | Credential environment variable whose captured value should be retained (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -1816,6 +1871,7 @@ Aliases: refresh-image.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for refresh Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1841,6 +1897,7 @@ discobox admin harness reset HARNESS [flags]
 | --help, -h | bool | false | help for reset Value when passed without an argument: true. |
 | --include-overrides | bool | false | Also remove the files you added or overrode, leaving nothing but the bundle's Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1866,6 +1923,7 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1885,6 +1943,7 @@ discobox admin harness save DISCOBOX CANDIDATE [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for save Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1909,6 +1968,7 @@ Aliases: secrets.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for secret Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1930,6 +1990,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -1950,6 +2011,7 @@ discobox admin harness set-default HARNESS [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for set-default Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -1973,6 +2035,7 @@ discobox admin harness unset-default [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for unset-default Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2026,6 +2089,7 @@ discobox admin harness update HARNESS [flags]
 | --help, -h | bool | false | help for update Value when passed without an argument: true. |
 | --name | string |  | Harness config name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --remove-file | stringArray | [] | Remove the file you added or overrode at PATH, which brings back the harness's own file there, if it has one (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -2055,6 +2119,7 @@ discobox admin id [flags]
 | --help, -h | bool | false | help for id Value when passed without an argument: true. |
 | --iroh | bool | false | Print iroh's own hex form of each ID, for reading beside iroh's tracing; the JSON output always carries both Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2076,6 +2141,7 @@ Aliases: jobs.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for job Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -2096,6 +2162,7 @@ discobox admin job get JOB_ID [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2117,6 +2184,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -2139,6 +2207,7 @@ Aliases: force.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for run-now Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2160,6 +2229,7 @@ Aliases: peers.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for peer Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2188,6 +2258,7 @@ discobox admin peer add [PEER_ID] [flags]
 | --help, -h | bool | false | help for add Value when passed without an argument: true. |
 | --name | string |  | Optional label for the peer |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2213,6 +2284,7 @@ discobox admin peer id [flags]
 | --help, -h | bool | false | help for id Value when passed without an argument: true. |
 | --identity-file | string |  | Path to the iroh identity key (default: the CLI state directory) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2237,6 +2309,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -2267,6 +2340,7 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2288,6 +2362,7 @@ Aliases: pools.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for pool Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2331,6 +2406,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for build-guest Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --restart | bool | false | Stop the pool's host when the build lands, so it comes back on the new image Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --source | string |  | Checkout to build the guest image from (default: the repository this is run in) |
@@ -2372,6 +2448,7 @@ discobox admin pool clear-cache POOL [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for clear-cache Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2429,6 +2506,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for console Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --tty, -t | bool | false | Allocate a TTY for a one-off command Value when passed without an argument: true. |
@@ -2459,6 +2537,8 @@ discobox admin pool create NAME [flags]
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --pool-machine-cpu-vcpus | float64 | 0 | On providers that run each pool in a machine of its own, that machine's vCPUs, rounded up to a whole one: it runs the pool's agent, proxy and caches, and no discobox. A change takes effect when the pool's machine is next made, never by replacing a running one; recreate the pool to have it at once (0 = the pool's own --cpu-vcpus where it has one, else the provider's default) |
 | --pool-machine-memory | size |  | On providers that run each pool in a machine of its own, that machine's memory, such as 8g or 512m: it runs the pool's agent, proxy and caches, and no discobox. A change takes effect when the pool's machine is next made, never by replacing a running one; recreate the pool to have it at once (0 = the pool's own --memory where it has one, else the provider's default) |
+| --profiling | bool | false | Have the pool's agent, proxy and BuildKit mediator serve Go's pprof profiles on the pool's own loopback, for "discobox admin pool pprof" to fetch; a change restarts the agent and proxy, and the BuildKit mediator takes it when it next starts; a pool pinned to an agent bundle from before the setting does not start with it on Value when passed without an argument: true. |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --provider | string |  | Backing provider instance, by name or ID (required) |
 | --sandbox-os | string | linux | The OS the pool's discoboxes run: linux, or darwin on a VM provider whose driver boots macOS. It cannot change after the pool is created |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
@@ -2481,6 +2561,7 @@ discobox admin pool get POOL [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2494,9 +2575,7 @@ driver has:
 
   vz, libkrun     the guest VM's serial console, including the boot that failed
   docker          the Docker daemon's systemd journal on the machine running it
-  digitalocean    the droplet's Docker daemon journal, read over SSH
   wslc            the guest's journal, or its kernel ring buffer
-  exec            whatever the configured command prints for its logs operation
   vm              a remote driver's pool machine journal for this boot, or a
                   local driver's host pool agent log
 
@@ -2527,6 +2606,7 @@ Examples:
 | --follow, -f | bool | false | Keep printing as the host writes Value when passed without an argument: true. |
 | --help, -h | bool | false | help for logs Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --tail | int | 200 | Print only the last N lines (0 for the whole log) |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -2549,7 +2629,61 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+
+## discobox admin pool pprof
+
+~~~~text
+Take a Go pprof profile of one of a pool's processes and write it to a file.
+
+A pool runs three long-lived processes: its agent, its proxy (egress and DNS),
+and its BuildKit mediator. On a pool with profiling on (pool create or update
+--profiling), each serves Go's profiles on the pool's own loopback, and the
+pool's agent fetches the one asked for. Nothing on the pool is reached any
+other way, and nothing is kept on the server.
+
+--profile names what to take:
+
+  profile       CPU, sampled for --seconds (default 30)
+  trace         execution trace, for --seconds (default 1)
+  heap          live heap
+  allocs        every allocation since start
+  goroutine     every goroutine's stack
+  block         where goroutines block on synchronization
+  mutex         where mutex holders keep others waiting
+  threadcreate  where OS threads are created
+
+The file opens with `go tool pprof FILE`, or a trace with `go tool trace FILE`.
+
+Without POOL the project's default pool is used.
+~~~~
+
+```text
+discobox admin pool pprof [POOL] --process agent|proxy|mediator [flags]
+```
+
+Examples:
+
+```text
+  discobox admin pool pprof --process proxy
+  discobox admin pool pprof --process agent --profile heap -f agent-heap.pb.gz
+  discobox admin pool pprof pool_01hq --process mediator --profile goroutine
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --file, -f | string |  | File to write the profile to, or - for stdout (default &lt;process&gt;-&lt;profile&gt;.pb.gz, or &lt;process&gt;.trace for a trace) |
+| --help, -h | bool | false | help for pprof Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --process | string |  | The process to profile: agent, proxy or mediator |
+| --profile | string | profile | What to take: profile (CPU), trace, heap, allocs, goroutine, block, mutex or threadcreate |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --seconds | int | 0 | How long a CPU profile or trace samples (the process's default when unset: 30 for a CPU profile, 1 for a trace) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2605,6 +2739,7 @@ Examples:
 | --help, -h | bool | false | help for resources Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --processes | bool | false | Show each discobox's busiest processes Value when passed without an argument: true. |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2630,6 +2765,7 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2652,6 +2788,7 @@ discobox admin pool set-default POOL [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for set-default Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2675,6 +2812,7 @@ discobox admin pool unset-default [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for unset-default Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2727,6 +2865,8 @@ discobox admin pool update POOL [flags]
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --pool-machine-cpu-vcpus | float64 | 0 | On providers that run each pool in a machine of its own, that machine's vCPUs, rounded up to a whole one: it runs the pool's agent, proxy and caches, and no discobox. A change takes effect when the pool's machine is next made, never by replacing a running one; recreate the pool to have it at once (0 = the pool's own --cpu-vcpus where it has one, else the provider's default) |
 | --pool-machine-memory | size |  | On providers that run each pool in a machine of its own, that machine's memory, such as 8g or 512m: it runs the pool's agent, proxy and caches, and no discobox. A change takes effect when the pool's machine is next made, never by replacing a running one; recreate the pool to have it at once (0 = the pool's own --memory where it has one, else the provider's default) |
+| --profiling | bool | false | Have the pool's agent, proxy and BuildKit mediator serve Go's pprof profiles on the pool's own loopback, for "discobox admin pool pprof" to fetch; a change restarts the agent and proxy, and the BuildKit mediator takes it when it next starts; a pool pinned to an agent bundle from before the setting does not start with it on Value when passed without an argument: true. |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --storage | size |  | Storage for the pool, such as 100g; no provider accepts it today (0 = unset) |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -2885,16 +3025,13 @@ before they are purged. Deleting a discobox archives it, so this is how long a
 deleted discobox can still be restored with "discobox admin box unarchive".
 Zero restores the server default.
 
---sandbox-upgrade-policy decides whether this project's *stopped* and *errored*
-discoboxes follow their harness bundle. Under "automatic" (the default), a new
-harness bundle rebuilds them where they rest, so the next start is already on it;
-an errored one is retried on the new bundle, and its error is cleared unless the
-retry fails again. A running discobox is never touched, and nothing is ever
-started. "manual" holds every
-discobox on the image it was built with, and "discobox admin box upgrade" is
-then the only way one moves. Rebuilding a discobox keeps its volumes, sources
-and history, but discards whatever was written to its container filesystem
-outside them -- which is the reason to hold one back.
+--sandbox-upgrade-policy decides whether stopped and errored discoboxes follow
+new bundles. Under "automatic" (the default), a stopped discobox upgrades when
+explicitly started. Traffic can wake it on its existing bundles, with the
+upgrade due at its next observed stop. An errored discobox is retried when a
+bundle changes. Use "manual" to opt out of automatic upgrades. A rebuild keeps
+volumes, sources and history, and discards changes to the container filesystem
+outside the volumes.
 
 --harness-changes-explained=false shows the console's explanation of saving a
 discobox's harness changes again: it is otherwise shown once, the first time the
@@ -2963,6 +3100,7 @@ Aliases: providers.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for provider Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2982,6 +3120,7 @@ discobox admin provider catalog [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for catalog Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -3008,6 +3147,7 @@ discobox admin provider check PROVIDER [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for check Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3021,8 +3161,8 @@ subcommand runs. Use --help=<provider> to show provider-specific options.
 
 Examples:
   discobox admin provider create --help
-  discobox admin provider create --help=digitalocean
-  discobox admin provider create --type digitalocean --ssh-keys 12345 --secret token=@do-token --secret sshPrivateKey=@id_ed25519
+  discobox admin provider create --help=docker
+  discobox admin provider create --type docker --name docker
   discobox admin provider create --type boxd --name boxd --driver-region fra --secret driver.apiKey=@boxd-key
 ~~~~
 
@@ -3038,10 +3178,11 @@ discobox admin provider create --type TYPE [flags]
 | --help | bool | false | Show create help; use --help=PROVIDER for provider-specific flags Value when passed without an argument: true. |
 | --name | string |  | Provider instance name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --secret | stringArray | [] | Secret field from a file or stdin, as KEY=@path or KEY=- (repeatable); never given on the command line |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
-| --type | string | digitalocean | Provider type |
+| --type | string | docker | Provider type |
 
 ## discobox admin provider get
 
@@ -3059,6 +3200,7 @@ discobox admin provider get PROVIDER [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3080,6 +3222,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -3106,6 +3249,7 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3138,6 +3282,7 @@ discobox admin provider update PROVIDER [flags]
 | --help | bool | false | Show update help; use --help=PROVIDER for provider-specific flags Value when passed without an argument: true. |
 | --name | string |  | Provider instance name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --secret | stringArray | [] | Secret field from a file or stdin, as KEY=@path or KEY=- (repeatable); never given on the command line |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -3195,6 +3340,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for remote Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3228,6 +3374,7 @@ Examples:
 | --help, -h | bool | false | help for add Value when passed without an argument: true. |
 | --name | string |  | Name to register the server under; defaults to the name the server offers |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3249,6 +3396,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -3286,6 +3434,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for primary Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --register-current | bool | false | Register the primary being replaced, under the name it offers, when it is not registered already Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -3306,6 +3455,7 @@ discobox admin remote rename NAME NEW_NAME [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rename Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3327,6 +3477,7 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3362,6 +3513,7 @@ discobox admin server [flags]
 | --help, -h | bool | false | help for server Value when passed without an argument: true. |
 | --manifest | string |  | Stage from this manifest file instead of the one this build carries (also DISCOBOX_SERVER_MANIFEST) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3389,6 +3541,7 @@ discobox admin server logs [flags]
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --path | bool | false | Print where the log is instead of what is in it Value when passed without an argument: true. |
 | --previous | bool | false | Read the log rotated out of the way of the current one Value when passed without an argument: true. |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --tail | int | 0 | Print only the last N lines; 0 prints the whole log |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -3420,6 +3573,7 @@ discobox admin server manifest [flags]
 | --help, -h | bool | false | help for manifest Value when passed without an argument: true. |
 | --manifest | string |  | Read this manifest file instead of the one this build carries (also DISCOBOX_SERVER_MANIFEST) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3439,6 +3593,7 @@ discobox admin server shutdown [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for shutdown Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --wait | bool | false | Wait until the server stops accepting requests Value when passed without an argument: true. |
@@ -3475,6 +3630,7 @@ discobox admin server stage [flags]
 | --help, -h | bool | false | help for stage Value when passed without an argument: true. |
 | --manifest | string |  | Stage from this manifest file instead of the one this build carries (also DISCOBOX_SERVER_MANIFEST) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3505,6 +3661,7 @@ discobox admin server status [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for status Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --timeout | duration | 45s | How long to spend on the whole check |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -3535,6 +3692,7 @@ Aliases: services.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for service Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3554,6 +3712,7 @@ discobox admin service logs DISCOBOX SERVICE [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for logs Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3575,6 +3734,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -3595,6 +3755,7 @@ discobox admin service restart DISCOBOX SERVICE [SERVICE...] [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for restart Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3614,6 +3775,7 @@ discobox admin service start DISCOBOX SERVICE [SERVICE...] [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for start Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3633,6 +3795,7 @@ discobox admin service stop DISCOBOX SERVICE [SERVICE...] [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for stop Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3663,6 +3826,7 @@ discobox admin skills [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for skills Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3688,6 +3852,7 @@ discobox admin skills add URL[@REF][//PATH]|OWNER/REPO[@REF][//PATH]|DIR... [fla
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for add Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3709,6 +3874,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -3737,6 +3903,7 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3778,6 +3945,7 @@ discobox admin ssh-config [flags]
 | --help, -h | bool | false | help for ssh-config Value when passed without an argument: true. |
 | --identity-file | string |  | Private key to use, generated and enrolled if absent (default: the CLI's own managed key) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --write, -w | bool | false | Write the config where ssh will find it, instead of printing it Value when passed without an argument: true. |
@@ -3798,6 +3966,7 @@ discobox admin ssh-config disable [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for disable Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3817,6 +3986,7 @@ discobox admin ssh-config enable [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for enable Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3838,6 +4008,7 @@ Aliases: ssh-keys.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ssh-key Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3862,6 +4033,7 @@ discobox admin ssh-key add [PUBKEY_FILE|-] [flags]
 | --help, -h | bool | false | help for add Value when passed without an argument: true. |
 | --name | string |  | Optional label for the key |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3883,6 +4055,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -3909,6 +4082,7 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3930,6 +4104,7 @@ Aliases: terminals.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for terminal Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3957,6 +4132,7 @@ discobox admin terminal attach DISCOBOX TERMINAL_ID [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for attach Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -3980,6 +4156,7 @@ discobox admin terminal create [DISCOBOX] [flags]
 | --harness | string |  | Harness to start, by slug (e.g. codex), name, or ID; defaults to the discobox's configured harness |
 | --help, -h | bool | false | help for create Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --workdir | string |  | Working directory inside the discobox |
@@ -4020,6 +4197,7 @@ Examples:
 | --help, -h | bool | false | help for input Value when passed without an argument: true. |
 | --literal, -l | bool | false | Send every argument as text Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4040,6 +4218,7 @@ discobox admin terminal logs DISCOBOX TERMINAL_ID [flags]
 | --help, -h | bool | false | help for logs Value when passed without an argument: true. |
 | --include-input | bool | false | Include input bytes as well as terminal output Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4061,6 +4240,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -4083,6 +4263,7 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4106,6 +4287,7 @@ discobox admin terminal screen DISCOBOX TERMINAL_ID [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for screen Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --scrollback | int64 | 0 | Also print up to this many lines above the screen |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -4155,6 +4337,7 @@ Examples:
 | --hook | stringSlice | [] | Harness hook event to wait for, by its own or canonical name, such as Stop (repeatable) |
 | --idle | duration | 0s | Wait for no output or input for this long (e.g. 10s) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --timeout | duration | 1m0s | Give up after this long, at most 60s |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -4162,26 +4345,30 @@ Examples:
 ## discobox admin uninstall
 
 ~~~~text
-Delete everything Discobox keeps on this machine except the discobox command.
+Delete Discobox data and managed shell installs from this machine.
 
 That is the CLI's state (this machine's identity and SSH keys), the servers and
-images it downloaded, the local server's database, pool disks, configuration,
-cache and logs, the local agent skill in your home directory, the Include lines
-it added to ~/.ssh/config, and what the install scripts leave beside the command
-(the binary an upgrade replaced, an interrupted install's copy). A local server
-that is running is asked to stop first.
+images it downloaded, the local server's database, configuration, cache and logs,
+locally stored VM disks, the local agent skill in your home directory, the
+Include lines it added to ~/.ssh/config, and what the install scripts leave
+beside the command (the binary an upgrade replaced, an interrupted install's
+copy). A running local server is asked to stop first. The staged server then
+removes the Docker pools recorded in the database being deleted, including
+their boxes, networks, volumes and state. Docker images and remote pools are kept.
 
 Everything that would be deleted is listed first, and nothing is deleted until
-you answer yes. To remove the discobox command as well, delete it the way it was
-installed (for example, brew uninstall discobox).
+you answer yes. For a versioned shell install, this includes the installed
+binaries, command links, and shell profile PATH blocks. Remove other copies
+of the command the way they were installed (for example, brew uninstall discobox).
 
 What this cannot see is left: directories a server.yaml or a
 .discobox-server.env relocates, disk directories set in a provider's own
 configuration, the files DISCOBOX_CONFIG_FILE and DISCOBOX_CLIENT_CONFIG_FILE
-name, and the containers, volumes and images a Docker provider created. A
-directory an environment variable names is deleted only when its name says it
-is Discobox's. The lock file beside ~/.ssh/config (.discobox-ssh-config.lock)
-and ~/.discobox-host.lock are left for other Discobox processes to use.
+name, and Docker pool resources when the available server cannot identify
+them or the plan keeps their database. A directory an environment variable
+names is deleted only when its name says it is Discobox's. The lock file beside
+~/.ssh/config (.discobox-ssh-config.lock) and the host and CLI install lock files
+are left for other Discobox processes to use.
 
 Close editors and discobox windows first: anything that starts a server again
 while this runs recreates what it deletes.
@@ -4197,6 +4384,7 @@ discobox admin uninstall [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for uninstall Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4238,6 +4426,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for adopt Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --reason | string |  | Why this discobox should lead the child |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -4258,6 +4447,7 @@ discobox api-access [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for api-access Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4277,6 +4467,7 @@ discobox api-access approve REQUEST_ID [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for approve Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4295,7 +4486,10 @@ discobox api-access deny REQUEST_ID [flags]
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for deny Value when passed without an argument: true. |
+| --message, -m | string |  | Tell the box that asked why it is denied, and what to do instead (plain text, at most 4096 bytes) |
+| --message-file | string |  | Read the message to the box from FILE (- for stdin) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4315,6 +4509,7 @@ discobox api-access get REQUEST_ID [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4336,6 +4531,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -4356,6 +4552,7 @@ discobox api-access request [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for request Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --reason | string |  | Why this box needs API access (shown to the person) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -4414,6 +4611,7 @@ Examples:
 | --git-credentials | strategy |  | Git credential &#96;strategy&#96;: ask, lend, local, or secret:NAME (the project secret NAME pulls the source); overrides git.credentials in client.yaml (default ask) |
 | --help, -h | bool | false | help for attach Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | bool | false | Attach this terminal straight to the discobox's primary terminal instead of opening the window on the discobox Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -4430,6 +4628,8 @@ by its place on the screen; --trim drops the blank rows below the last line
 written. A discobox that is not running is read from the screen it last
 posted, and says so on stderr. One still starting, or being repaired, has no
 screen yet: capture says so on stderr and exits 124, without waiting for it.
+A terminal whose program has exited shows its last screen for a while, and
+says so on stderr too.
 ~~~~
 
 ```text
@@ -4449,6 +4649,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for capture Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --scrollback | int64 | 0 | also print up to &#96;N&#96; lines above the screen |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --terminal, -t | string | primary | use &#96;TERMINAL&#96; |
@@ -4476,6 +4677,7 @@ discobox completion [bash|zsh|fish|powershell] [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for completion Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4522,6 +4724,7 @@ Examples:
 | --git-credentials | strategy |  | Git credential &#96;strategy&#96;: ask, lend, local, or secret:NAME (the project secret NAME pulls the source); overrides git.credentials in client.yaml (default ask) |
 | --help, -h | bool | false | help for configure Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4586,6 +4789,7 @@ Examples:
 | --help, -h | bool | false | help for console Value when passed without an argument: true. |
 | --leader, -l | string |  | Prefix key for the terminal pane's own commands: a letter taken as Ctrl-that (e.g. -l b for Ctrl-B), or ctrl+ or alt+ one (e.g. -l alt+g for Alt-G); defaults to DISCOBOX_LEADER, then a |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4612,8 +4816,8 @@ place.
 
 Remote paths are literal: spaces, Unicode, colons and shell characters are
 filenames, without shell or glob expansion. -- ends options. Source links are
-followed; links inside a recursive tree must stay within that tree. Destination
-links and special files are refused. A failed recursive copy may leave completed
+followed. Recursive copies preserve symbolic links and hard links. Special
+files are skipped with a warning. Destination directory links are refused. A failed recursive copy may leave completed
 files, but never publishes a truncated current file.
 
 Copy no longer uses SSH or scp. SSH/transport flags and other unsupported scp
@@ -4643,6 +4847,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for cp Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4651,7 +4856,8 @@ Examples:
 ~~~~text
 Print a line each time a discobox in the project is created, archived or
 deleted, powers up or down, is renamed, or the program in it starts or stops
-working, finishes, or is blocked on a person.
+working, finishes, or is blocked on a person, or the kernel kills a process
+in it for want of memory.
 
 Each line names the discobox as "discobox ls" does, without what its program
 says it is doing, then gives its ID. A discobox nobody named is called by its
@@ -4660,8 +4866,22 @@ primary terminal's window title, so a new title is a line too.
 A discobox that powered itself down says why after its power, in the server's
 words as power= is: why=idle when it was idle for its pool's idle timeout,
 why=sleep when an agent in it went to sleep, why=exit when its primary
-terminal's shell exited. A discobox stopped by a person, or one that went
-down any other way, a crash among them, has none.
+terminal's shell exited. One a restart of its pool's VM stopped says
+why=pool-restart until it runs again. A discobox stopped by a person, or one
+that went down any other way, a crash among them, has none.
+
+A line is also printed when what the console would show a band for changes:
+approvals=N is how many requests the discobox filed wait on a person
+(credentials, host trust and the rest, with their kinds after the count when
+they are not all credential requests), rejected=N how many credentials an
+upstream refused are shown on it, and harness-changes that it offers a
+harness change to save. Each is left out when there is none. A script that
+remembers the request IDs, refusals and candidate it has seen (-o json) can
+tell a new one from one it was told about before.
+
+A discobox in which the kernel has killed a process for want of memory says
+how many it has killed since it started, oom-kills=, and the last one's name,
+quoted, oom-killed=, whether it is running or not.
 
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
@@ -4693,6 +4913,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for events Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4751,6 +4972,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for exec Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --workdir | string |  | Directory inside the discobox to start in, instead of its source directory; quote a leading ~ so it means the discobox user's home |
@@ -4772,6 +4994,7 @@ discobox help [command] [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for help Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4781,11 +5004,30 @@ discobox help [command] [flags]
 List every discobox in the project, whichever directory and machine it was
 created from, with what each was cut from in the SOURCE column.
 
+The discoboxes "discobox rm" archived, or is archiving, are left out. They are
+kept until they are purged, and --archived lists them too, with STATE
+"archived", to find one to unarchive or purge. One whose archive failed is
+listed, with STATE "error".
+
 STATE says why a discobox that powered itself down is down: "stopped (idle)"
 is one that was idle for its pool's idle timeout, "paused (asleep)" or
-"stopped (asleep)" one an agent in it put to sleep, and "stopped (shell
-exited)" one whose primary terminal's shell exited. A plain "stopped" was
-stopped by a person, or went down any other way, a crash among them.
+"stopped (asleep)" one an agent in it put to sleep, "stopped (shell
+exited)" one whose primary terminal's shell exited, and "paused (waiting on
+you)" or "stopped (waiting on you)" one that was idle for its pool's idle
+timeout while waiting on a person, which answering its request starts again.
+A plain "stopped" was stopped by a person or went down another way, such
+as a crash. One stopped by a restart of its pool's VM says when and why in
+ERROR until it runs again.
+
+AGENT is what the program in a running discobox's primary terminal last said
+it was doing. Once that terminal has ended it says how: "exited", "failed" or
+"lost", or "oom-killed" when the kernel killed it for want of memory.
+
+ERROR is the discobox's error, or its features' provisioning. Without
+either, it says the last process the kernel killed in it for want of memory
+since it started: its name, the terminal it was in, and whether the memory
+that ran out was the discobox's own (discobox run --memory) or what it shares
+with other discoboxes.
 
 A discobox is idle while nothing is using it: its screen not changing, no
 client attached, and no keepalive lease taken inside it ("discobox-power
@@ -4833,21 +5075,69 @@ Examples:
   discobox ls --source ~/src/api
   discobox ls --source https://github.com/acme/api.git
   discobox ls --on beta --tag wip --tag ticket=ENG-12
+  discobox ls --archived
   discobox ls -o json
 ```
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
+| --archived | bool | false | Also list the archived discoboxes, which are kept until they are purged Value when passed without an argument: true. |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --on | string |  | Only list the discoboxes on this server, by its name in the SERVER column |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --parent | string |  | Only list children of this discobox ID; me for the calling discobox |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --source | string |  | Only list the discoboxes whose SOURCE column is exactly this; - for the ones with no source |
 | --tag | stringArray | [] | Only list discoboxes with this tag: KEY, or KEY=VALUE for that value; repeat to require several |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+
+## discobox notify
+
+~~~~text
+Raise a desktop notification each time a discobox starts waiting on you: it
+files a request for a credential, a host's certificate or anything else you
+approve, or an upstream refuses a credential it uses. The notification names
+the discobox and what it waits on, with the reason its agent gave. Each is also
+printed as a line here.
+
+It follows every server "discobox ls" lists, until it is interrupted. It never
+starts a server: one that is not answering is waited for. What is already
+waiting when it starts is announced once, and nothing is announced twice.
+
+Notifications go to the desktop's notification service on Linux
+(freedesktop, on the session D-Bus) and to Notification Center on macOS. Where
+none can be raised, Windows included, the terminal bell rings instead; with
+--bell it rings as well.
+
+One runs per user. To have it always running, start it with your desktop
+session: an autostart entry, a systemd user unit or a launchd agent running
+"discobox notify".
+~~~~
+
+```text
+discobox notify [flags]
+```
+
+Examples:
+
+```text
+  discobox notify
+  discobox notify --bell
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --bell | bool | false | Ring the terminal bell for every notification, as well as raising it on the desktop Value when passed without an argument: true. |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for notify Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
 ## discobox pause
@@ -4885,6 +5175,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for pause Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4957,6 +5248,57 @@ Examples:
 | --interval | duration | 2s | How often to ask the discobox what it is listening on |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --port | stringSlice | [] | Discobox port to forward whether or not it has been reported, as 8080 or 5353/udp; repeatable, and forwards every reported port when unset |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+
+## discobox pull
+
+~~~~text
+Bring a discobox's commits into this machine's checkout with git pull.
+
+This is git pull with DISCOBOX where git takes the repository. Each BRANCH is
+a branch in the discobox's working tree; without one, the branch it has
+checked out. The branches are fetched into refs/remotes/discobox-<ID>/, then
+"git pull" merges them into the branch checked out here, or rebases onto them
+with --rebase, as your git configuration says. git pull's options are passed to
+it as they are.
+
+The fetch reaches the discobox over this CLI's own connection, the way
+"discobox tools ssh" does: nothing is written to your ssh_config, no remote
+is added, and the discobox needs no credentials of its own. The first pull
+enrolls an ssh key in the project, as "tools ssh" does.
+
+DISCOBOX is the NAME "discobox ls" prints, an ID, or a short prefix of one;
+without it the only discobox there is, or a pick. It is the first argument
+that is not an option, or the one after --. A long option of git pull's that
+takes its value as the next word (--depth 3) is recognized only spelled in
+full; --depth=3 always works. discobox's own flags go before "pull".
+
+--source SLUG pulls from the working tree of that source of the discobox
+rather than its primary one.
+~~~~
+
+```text
+discobox pull [GIT_PULL_OPTION...] [DISCOBOX [BRANCH...]] [flags]
+```
+
+Examples:
+
+```text
+  discobox pull mybox
+  discobox pull --rebase mybox
+  discobox pull mybox main
+  discobox pull --source docs mybox
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for pull Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -4982,10 +5324,29 @@ only one when there is one, otherwise you are asked to pick.
 
 This applies to each source that came from a directory on a machine. Every
 such source of the discobox is pushed; --source narrows to one, named by its
-slug. A source that is a remote URL has no checkout to push from: the discobox
-fetches that remote itself, there is nothing to send, and push says so.
+slug.
 
-For each source, the branch it was created from is pushed by default. --branch pushes a
+A source that is a remote URL has no checkout here to push from. Push
+refreshes it instead: the discobox's pool copy of that remote -- what the
+discobox sees as origin/* -- is brought up to what the remote has now, and
+nothing in the discobox moves. The pool fetches the remote itself first; when
+the remote needs a credential, --git-credentials (or git.credentials in
+client.yaml) decides: lend lends this machine's credential for that one
+fetch, local fetches on this machine and sends what is new, and ask asks, or,
+with nobody to ask, skips the source. Inside the discobox the refresh is
+picked up with:
+
+    git fetch discobox '+refs/remotes/origin/*:refs/remotes/origin/*'
+
+With --branch only that branch of the remote is refreshed, and the remote's
+tags. Without it every branch is, and when the pool refreshed it the ones the
+remote no longer has are dropped; a refresh made on this machine adds and
+moves branches but drops none. --force has no meaning for a refresh.
+
+A directory brought in that was not a Git repository (-i notes/) has no
+commits to push, and is skipped unless --source names it.
+
+For each source pushed, the branch it was created from is pushed by default. --branch pushes a
 different local branch instead, landing under its own name, which the discobox
 then sees as discobox/<that branch> — useful for offering it a branch to rebase
 onto or cherry-pick from without touching the one it tracks.
@@ -5023,7 +5384,7 @@ discobox push [DISCOBOX] [flags]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| --branch | string |  | Local branch to push, landing under the same name in the discobox's origin; defaults to the branch the source was created from |
+| --branch | string |  | Local branch to push, landing under the same name in the discobox's origin; defaults to the branch the source was created from. For a remote source, the remote's one branch to refresh |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --dir | stringArray | [] | Local directory to push a source from, as slug=path; required for a source with no known local directory on this machine |
@@ -5031,8 +5392,9 @@ discobox push [DISCOBOX] [flags]
 | --git-credentials | strategy |  | Git credential &#96;strategy&#96;: ask, lend, local, or secret:NAME (the project secret NAME pulls the source); overrides git.credentials in client.yaml (default ask) |
 | --help, -h | bool | false | help for push Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
-| --source | string |  | Push only the source with this slug, instead of every push-delivered source on the discobox |
+| --source | string |  | Push or refresh only the source with this slug, instead of every source on the discobox |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
 ## discobox release
@@ -5063,6 +5425,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for release Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -5103,6 +5466,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rename Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -5139,6 +5503,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for restart Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -5174,7 +5539,7 @@ on as and its "result", or its "error". A failure still makes the command fail.
 discobox rm DISCOBOX... [flags]
 ```
 
-Aliases: delete, remove.
+Aliases: delete, remove, archive.
 
 Examples:
 
@@ -5183,6 +5548,7 @@ Examples:
   discobox rm sbx_9qk5 sbx_2f7p
   discobox rm 'Fixing the flaky test'
   discobox delete mybox
+  discobox archive mybox
 ```
 
 | Flag | Type | Default | Description |
@@ -5191,6 +5557,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -5243,6 +5610,15 @@ Only committed history goes in by default: the discobox starts from the commit
 checked out in SOURCE, and uncommitted changes there are left behind, with a
 warning naming how many. --include-dirty carries them in as a snapshot on top of
 that commit.
+
+A local source's submodules come with it when they are checked out in SOURCE:
+each arrives at the commit SOURCE records, with its history, whether its URL is
+a public repository, a private one or a path on this machine. One that is not
+checked out there is left empty in the discobox, run names it, and ls shows the
+discobox as partial rather than clean; git submodule update --init in the
+discobox fetches it from its own remote. Uncommitted changes inside a submodule
+stay behind even with --include-dirty, and run says which submodules had them.
+A repository URL's submodules are never brought in.
 
 The source keeps its own path inside the discobox, so /home/you/src/app is
 /home/you/src/app in there too. That holds for a directory under /home, /Users,
@@ -5410,6 +5786,31 @@ its handle. No argument or other run flag may be given beside it:
     "includeDirty": true,
     "declaredSources": true
   }
+
+--machine is for a program that drives run, a desktop app above all: it is
+asked what a person would be, and told what a person would see. Stdout carries
+one JSON object per line, each with a "type": "progress" (a step of the wait,
+its "message"), "note" (a line that stays, its "level" info or warning),
+"question", and last of all either "result" (the discobox, as "sandbox") or
+"error" (an RFC 9457 problem document, as "problem", whose "sandbox" names a
+discobox that was created before the run failed). Text a repository or a
+discobox wrote is escaped as --from-json escapes it. The exit status is
+zero only after a result. A question has an "id" for this run, a "kind" that
+says which question it is (source, harness, copy-directory, git-credentials),
+a "prompt", its "choices" each with an "id" and "label", and
+the "default" taken when nobody answers. A question whose prompt is still
+being worked out, such as a directory's size, is sent again with the same id.
+Answer it with one JSON object on stdin:
+
+  {"answer": "1", "choice": "lend"}
+  {"answer": "1", "cancel": true}
+
+A question waits for its answer. Closing stdin says nobody will answer: each
+question then does what run does without a terminal, taking its default or
+failing with the flag that answers it. Flags answer a question before it is
+asked, and a question so answered is not sent. --machine creates without
+attaching. With --from-json, the request is read from stdin ahead of the
+answers.
 ~~~~
 
 ```text
@@ -5440,6 +5841,7 @@ Examples:
   discobox run -d --name 'Fix login flake' . 'fix the flaky login test'
   discobox run --egress-deny-by-default --egress-allow github.com,pypi.org,files.pythonhosted.org . 'fix the failing tests'
   echo '{"source": ".", "prompt": "fix the failing tests"}' | discobox run --from-json
+  echo '{"source": ".", "prompt": "fix the failing tests"}' | discobox run --machine --from-json
   discobox run --raw . 'fix the failing tests'
   discobox run . fix the failing tests
   discobox run . -- prompt starting with --flag-like text
@@ -5468,12 +5870,14 @@ Examples:
 | --include, -i | stringArray | [] | Additional source to bring into the discobox, DIR, URL or GitHub OWNER/REPO, optionally with @REF; repeat for more than one. A local directory keeps its own absolute path inside the discobox where the discobox can hold that path, and is placed under the discobox's working root (/workspace on Linux) where it cannot; either way it is named after itself, so -i ../foo is the source foo |
 | --include-dirty | bool | false | Carry the uncommitted changes in each local source into the discobox, as a snapshot on top of its checked-out commit; without it only committed history goes in. A directory in no Git repository has no commit to start from, and is copied whatever this says Value when passed without an argument: true. |
 | --lend-git-credentials | bool | false | Deprecated: use --git-credentials=lend (false means ask) Value when passed without an argument: true. |
+| --machine | bool | false | For a program driving run: write its progress, questions and outcome to stdout as JSON lines, read the answers from stdin, and create without attaching Value when passed without an argument: true. |
 | --memory | size |  | Memory for the discobox, such as 8g or 512m, overriding its pool's; a provider that does not size a discobox refuses it (0 = the pool's, else the provider's default) |
 | --name | string |  | Name the new discobox from its creation, as "discobox rename" would afterwards: the name it is listed by, not its handle |
 | --no-project-skills | bool | false | Leave the project's skills repositories (discobox admin skills) out of this discobox. Otherwise they are added ahead of any --skills, which win on a skill of the same name Value when passed without an argument: true. |
 | --no-source | bool | false | Create the discobox with nothing checked out in it, in place of SOURCE, so every argument is the prompt; the directory you run in still decides where it is filed and what Git authorship it commits under Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --pool | string |  | Pool to create the discobox on, by ID or name; defaults to the project's default pool. The discobox runs on the platform the pool hosts, and every path placed in it is that platform's |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --prompt, -p | stringArray | [] | Prompt for the harness, as one argument; repeat to pass more argv tokens. The same thing as the words after SOURCE |
 | --raw | bool | false | Create the discobox here and attach this terminal straight to its terminal, instead of making it in the window Value when passed without an argument: true. |
 | --secret, -s | stringArray | [] | A secret to store and bind as KEY: KEY reads $KEY from this shell, KEY=@FILE reads a file, KEY=VALUE takes the value itself (it then sits in shell history and the process list); add @HOST to send it to HOST alone, else it is sent anywhere. A value or path holding an @ ends with one. Repeat for more. A stored secret is bound with --bind |
@@ -5501,6 +5905,7 @@ Aliases: secrets.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for secret Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -5603,7 +6008,7 @@ Examples:
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| --as | string |  | The environment variable to deliver it in (default the secret's name upper-snaked) |
+| --as | string |  | The environment variable to deliver it in (default the secret's name upper-snaked); never one the discobox runs on, such as PATH, HOME or LD_PRELOAD |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --delegate | bool | false | Let the discobox give the secret to the discoboxes it leads; a person's to set Value when passed without an argument: true. |
@@ -5613,6 +6018,7 @@ Examples:
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --policy | FILE |  | A credential policy FILE; repeat to merge routes. Following --policy-arg flags belong to this file |
 | --policy-arg | NAME=VALUE |  | An argument NAME=VALUE for the preceding --policy; repeat for more |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --project-wide | bool | false | The project to bind it to: every discobox of it Value when passed without an argument: true. |
 | --raw | delivery |  | Hand over the value itself: env (in the variable) or file (a file whose path is in it); left out, a sentinel |
 | --route | stringArray | [] | Where it may be sent for this binding, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]; one per flag, repeat for more |
@@ -5644,6 +6050,7 @@ discobox secret bound [DISCOBOX] [--harness HARNESS | --project-wide] [flags]
 | --harness | string |  | The harness config to show, by slug, name or ID: every discobox on it |
 | --help, -h | bool | false | help for bound Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --project-wide | bool | false | The project to show: every discobox of it Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -5728,6 +6135,7 @@ discobox secret create --name NAME --type TYPE [flags]
 | --max-binding-ttl | duration |  | Longest a binding of this secret may last: 1h, 3d, 2w, 1mo, or forever (default 1h) |
 | --name | string |  | Secret name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --refresh-command | string |  | Command that prints a new value on this machine, such as 'gh auth token'; run without a shell, and offered to whoever renews the token ("" removes it) |
 | --refresh-token | string |  | OAuth refresh token, spent server-side to renew the access token |
 | --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on an open one and no =blocked one (repeatable) |
@@ -5756,6 +6164,7 @@ discobox secret get SECRET [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -5777,6 +6186,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -5805,6 +6215,7 @@ discobox secret refresh SECRET (--run | --value VALUE|- | --dismiss) [flags]
 | --dismiss | bool | false | Close the token's open refresh request without writing a value Value when passed without an argument: true. |
 | --help, -h | bool | false | help for refresh Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --run | bool | false | Run the token's refresh command here and send what it prints Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -5828,6 +6239,7 @@ Aliases: requests.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for request Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -5942,6 +6354,7 @@ discobox secret request approve REQUEST_ID [flags]
 | --for | duration |  | How long the binding lasts: 1h, 90m, 3d, 2w, 1mo, or forever (default: what the request asked for, else 1h, within the secret's limit) |
 | --help, -h | bool | false | help for approve Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | delivery |  | Use part only: grant the value itself, env (in the variable) or file (a file whose path is in it); left out, a sentinel |
 | --replaces | string |  | Rebind the variable from the discobox's own binding of another secret that delivers it now, by ID: its use goes, a delegation it also holds stays |
 | --route | stringArray | [] | Where the use part may send it, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]; one per flag, repeat for more (default the routes the part named) |
@@ -5962,12 +6375,21 @@ Deny a secret request
 discobox secret request deny REQUEST_ID [flags]
 ```
 
+Examples:
+
+```text
+  discobox secret request deny sreq_7f3a2b -m 'too wide: ask for read-only on discobox-ai/vm only'
+```
+
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for deny Value when passed without an argument: true. |
+| --message, -m | string |  | Tell the box that asked why it is denied, and what to do instead (plain text, at most 4096 bytes) |
+| --message-file | string |  | Read the message to the box from FILE (- for stdin) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -6006,6 +6428,7 @@ discobox secret request get REQUEST_ID [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --replaces | string |  | Show what rebinding the variable from this binding of another secret would do |
 | --secret | string |  | On a pending request: show what approving it with this secret, by name or ID, would replace (default the project secret the request names) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
@@ -6029,6 +6452,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --status | string |  | Filter by status: pending, approved, or denied |
@@ -6056,6 +6480,7 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -6085,6 +6510,7 @@ discobox secret unbind SECRET [DISCOBOX] [--harness HARNESS | --project-wide] [f
 | --harness | string |  | The harness config to take it back from, by slug, name or ID: every discobox on it |
 | --help, -h | bool | false | help for unbind Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --project-wide | bool | false | The project to take it back from: every discobox of it Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -6161,6 +6587,7 @@ discobox secret update SECRET [flags]
 | --max-binding-ttl | duration |  | Longest a binding of this secret may last: 1h, 3d, 2w, 1mo, or forever (omit to leave it as it is) |
 | --name | string |  | Secret name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --refresh-command | string |  | Command that prints a new value on this machine, such as 'gh auth token'; run without a shell, and offered to whoever renews the token ("" removes it) |
 | --refresh-token | string |  | OAuth refresh token, spent server-side to renew the access token |
 | --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on an open one and no =blocked one (repeatable); replaces the secret's routes |
@@ -6201,6 +6628,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for send Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --terminal, -t | string | primary | use &#96;TERMINAL&#96; |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -6236,6 +6664,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for send-key Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --terminal, -t | string | primary | use &#96;TERMINAL&#96; |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -6264,6 +6693,7 @@ discobox skill [flags]
 | --help, -h | bool | false | help for skill Value when passed without an argument: true. |
 | --install | bool | false | Install the skill Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --scope | string | user | Skill scope (user or project) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -6302,6 +6732,7 @@ Examples:
 | --git-credentials | strategy |  | Git credential &#96;strategy&#96;: ask, lend, local, or secret:NAME (the project secret NAME pulls the source); overrides git.credentials in client.yaml (default ask) |
 | --help, -h | bool | false | help for start Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -6338,6 +6769,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for stop Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -6380,6 +6812,7 @@ Examples:
 | --description | string |  | Replace the description; "" clears it |
 | --help, -h | bool | false | help for tag Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --rm | stringArray | [] | Remove this tag, by KEY; repeat to remove several |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -6505,6 +6938,7 @@ Aliases: tool, t.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for tools Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -6539,6 +6973,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for git Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --source | string |  | Source to run in, named by its slug; defaults to the discobox's primary source |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -6561,6 +6996,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -6601,6 +7037,7 @@ Examples:
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ssh Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -6626,6 +7063,7 @@ discobox tools vscode [flags] [DISCOBOX] [--] [ARG...]
 | --help, -h | bool | false | help for vscode Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --program | string |  | Program a tool that runs here runs, instead of the first of its declared programs on PATH |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --source | string |  | Source to work in, named by its slug; defaults to the discobox's primary source |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -6652,6 +7090,7 @@ discobox tools zed [flags] [DISCOBOX] [--] [ARG...]
 | --help, -h | bool | false | help for zed Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --program | string |  | Program a tool that runs here runs, instead of the first of its declared programs on PATH |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --source | string |  | Source to work in, named by its slug; defaults to the discobox's primary source |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -6674,6 +7113,7 @@ Aliases: trusts.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for trust Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -6695,6 +7135,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -6717,6 +7158,7 @@ Aliases: requests.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for request Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -6737,6 +7179,7 @@ discobox trust request approve REQUEST_ID [flags]
 | --help, -h | bool | false | help for approve Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --pin | string |  | Certificate to pin, as ca:SHA256 or leaf-spki:SHA256 from "discobox trust request get"; omit for the server's default (a supplied CA, else the chain's CA, else the host's key) |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --ttl | duration |  | How long the trust lasts, up to 30d (defaults to what the agent asked for, or 1h) |
@@ -6756,7 +7199,10 @@ discobox trust request deny REQUEST_ID [flags]
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for deny Value when passed without an argument: true. |
+| --message, -m | string |  | Tell the box that asked why it is denied, and what to do instead (plain text, at most 4096 bytes) |
+| --message-file | string |  | Read the message to the box from FILE (- for stdin) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -6776,6 +7222,7 @@ discobox trust request get REQUEST_ID [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -6797,6 +7244,7 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --status | string |  | Filter by status: pending, approved, or denied |
@@ -6820,6 +7268,7 @@ Aliases: revoke, delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -6846,6 +7295,7 @@ discobox version [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for version Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -6855,24 +7305,37 @@ discobox version [flags]
 Wait until something happens in a discobox's terminal, and say what.
 
 UNTIL is one of:
-  blocked[:KIND]   the agent is waiting on a person (KIND: permission, question, auth)
-  finished         the agent ended its turn
-  idle[=DURATION]  no output or input for DURATION (default 5s)
+  blocked[:KIND]   the agent is waiting on a person (KIND: permission, question,
+                   auth, or needs-input or blocked for a discobox tagged so
+                   whose agent ended its turn)
+  done             the agent reports a completed result
+  error            the agent reports a failure
+  idle[=DURATION]  the agent reports idle, or the terminal is quiet for
+                   DURATION (default 5s) while the agent's current state
+                   is neither working nor blocked
   exit             the terminal's program exited
-  HOOK             a harness hook, such as Stop or Notification (hook:NAME
-                   for a hook named like one of the words above; a word a
-                   letter or two from one of them is refused as a typo)
+  HOOK             a hook the discobox's harness publishes, such as Stop or
+                   Notification; a word a letter or two from one of the
+                   words above is refused as a typo
+  hook:NAME        any hook, unchecked: one named like a word above or finished, or one
+                   something other than the harness publishes
 
-blocked and finished are what the agent reports of itself; a harness that
-reports nothing is waited on by a HOOK, idle or exit. Repeat --until to wait
-for whichever comes first. By default only what happens after the last input
-sent to the terminal counts, so "send" then "wait" never misses the answer.
+A discobox tagged needs-input or blocked whose agent ended its turn is
+blocked with that tag as its kind. A harness that reports no agent state
+can be waited on by a HOOK, idle or exit. An error the agent reports, or its
+harness ending with a failure, ends a wait on an agent state. Wait prints
+"error" and exits 1 with what the agent said. Repeat --until to wait
+for whichever comes first. A terminal whose program has exited ends any wait
+with exit. By default only what happens after the last input sent to the
+terminal counts, so "send" then "wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION
 passes, and --for 0s checks once. It prints what held, or timeout, then the
 point a later --after resumes from.
 
 A discobox still starting is waited on until it runs, within --for, and one
 whose start fails ends the wait with why. wait never starts a stopped one.
+A pool that cannot be reached for a while, as while its VM is restarted, is
+waited out within --for; if the restart stops the discobox, wait says so.
 ~~~~
 
 ```text
@@ -6883,7 +7346,7 @@ Examples:
 
 ```text
   discobox send mybox 'run the tests again' && discobox send-key mybox Enter
-  discobox wait mybox --until finished --until blocked
+  discobox wait mybox --until done --until idle --until error --until blocked
   discobox wait mybox --until idle=10s --for 5m || echo timed out
   discobox send-key mybox C-c
 ```
@@ -6896,6 +7359,7 @@ Examples:
 | --for | duration | 0s | give up after &#96;DURATION&#96; |
 | --help, -h | bool | false | help for wait Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --terminal, -t | string | primary | use &#96;TERMINAL&#96; |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |

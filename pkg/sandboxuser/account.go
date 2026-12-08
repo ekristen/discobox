@@ -3,6 +3,10 @@ package sandboxuser
 import (
 	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/sandboxpath"
 )
 
 // AccountIDs is what ids a guest OS gives the ordinary accounts it creates, and
@@ -98,7 +102,8 @@ var errAccountWithoutUID = errors.New("a sandbox user that names an account must
 // clamped: which id to use instead is the caller's to choose, and a client
 // that has no usable one of its own picks it before sending (ADR 0141, ADR
 // 26-11-12-060). A user that names only groups keeps the image's account and
-// needs no uid.
+// needs no uid. A home must name a directory below the root by
+// sandboxpath.Paths.Rooted, the reading the pool gives it.
 //
 // Off Linux the sandbox has one account, which its template provisions and
 // its manifest names, so the user may name that account and nothing else: no
@@ -119,6 +124,11 @@ func (u *User) ValidateAccount(goos string) error {
 	if err := u.Validate(); err != nil || u == nil {
 		return err
 	}
+	// The pool omits a home Rooted refuses, so the sandbox would resolve a
+	// home itself. Reject the supplied home here.
+	if home := strings.TrimSpace(u.HomeDirectory); home != "" && sandboxpath.For(platform.Platform{OS: goos}).Rooted(home) == "" {
+		return fmt.Errorf("home directory %q names no directory below the sandbox's root", u.HomeDirectory)
+	}
 	if NamesIdentity(u) && u.UID == nil {
 		return errAccountWithoutUID
 	}
@@ -136,4 +146,22 @@ func (u *User) ValidateAccount(goos string) error {
 func (r AccountIDs) refuse(goos, field string, id, other int64, otherName string) error {
 	return fmt.Errorf("%s %d is outside the ids a %s sandbox account may use: %d (%s) or %d-%d",
 		field, id, goos, other, otherName, r.Min, r.Max)
+}
+
+// DefaultAccount is the account a sandbox on goos is created with when its
+// create names none (ADR 26-11-19-859): on Linux an ordinary account,
+// `discobox` with uid and gid 1000, the first ids the guest gives one, so a
+// sandbox runs as root only when asked to. ok is false where the guest's
+// template provides the sandbox's one account itself, macOS and Windows,
+// whose create names none and so takes it (ADR 0145 §5).
+func DefaultAccount(goos string) (account User, ok bool) {
+	if goos != "linux" {
+		return User{}, false
+	}
+	return User{
+		Name:          "discobox",
+		UID:           ID(linuxAccountIDs.Min),
+		GID:           ID(linuxAccountIDs.Min),
+		HomeDirectory: "/home/discobox",
+	}, true
 }

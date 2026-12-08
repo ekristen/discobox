@@ -9,7 +9,7 @@ require (
 	github.com/coder/websocket v1.8.14
 	github.com/containerd/errdefs v1.0.0
 	github.com/discobox-ai/discobox v0.0.0-00010101000000-000000000000
-	github.com/discobox-ai/vm v0.0.0-20261201195622-e698b3af5dd2
+	github.com/discobox-ai/vm v0.0.0-20261203013526-7fddeeda143a
 	github.com/discobox-ai/x v0.0.0-20260928053835-39c36487e906
 	github.com/distribution/reference v0.6.0
 	github.com/dustin/go-humanize v1.0.1
@@ -118,4 +118,4 @@ tool github.com/ogen-go/ogen/cmd/ogen
 //
 // Drop this with the one in the root go.mod, once an upstream release fixes all
 // of it (elazarl/goproxy#805 covers only the MITM half of the first).
-replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261116173614-9cdd04791161
+replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261206022955-f2a9558190a7

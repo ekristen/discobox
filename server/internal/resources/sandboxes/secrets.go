@@ -47,6 +47,9 @@ func inlineSandboxBindings(ctx context.Context, projectID string, sandbox *model
 		if !services.EnvVarNamePattern.MatchString(env) {
 			return nil, nil, apperrors.NewStatusError(http.StatusBadRequest, "sandbox secret requires a valid environment variable name")
 		}
+		if err := services.RefuseRuntimeEnvVar(env); err != nil {
+			return nil, nil, apperrors.NewStatusError(http.StatusBadRequest, err.Error())
+		}
 		if _, dup := seen[env]; dup {
 			return nil, nil, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("duplicate sandbox secret for environment variable %q", env))
 		}
@@ -327,11 +330,15 @@ func (s *Service) pushSandboxSentinels(ctx context.Context, sandboxModel *model.
 	if err != nil {
 		return err
 	}
+	secretMetadata, err := s.store.SecretMetadata(ctx, sandboxModel.ProjectID, assignments)
+	if err != nil {
+		return err
+	}
 	provider, err := s.sandboxProviders.ResolveForSandbox(ctx, sandboxModel)
 	if err != nil {
 		return err
 	}
-	if _, _, err := provider.Update(ctx, SandboxRef{ProjectID: sandboxModel.ProjectID, SandboxID: sandboxModel.ID}, sandboxModel.ProviderState, UpdateOptions{Sentinels: sentinels, SentinelGrants: sentinelGrants, SentinelGenerations: sentinelGenerations, RawSecrets: rawSecrets, SecretEnv: secretEnv}); err != nil {
+	if _, _, err := provider.Update(ctx, SandboxRef{ProjectID: sandboxModel.ProjectID, SandboxID: sandboxModel.ID}, sandboxModel.ProviderState, UpdateOptions{Sentinels: sentinels, SentinelGrants: sentinelGrants, SentinelGenerations: sentinelGenerations, RawSecrets: rawSecrets, SecretEnv: secretEnv, SecretMetadata: secretMetadata}); err != nil {
 		return err
 	}
 	return markSentinelsIfStale(ctx, s.store, s.engine, sandboxModel, sentinelGrants, sentinelGenerations)

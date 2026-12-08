@@ -39,6 +39,8 @@ const (
 	// dialing an arbitrary host:port from inside the sandbox's own network
 	// namespace, distinct from ScopeSandboxHTTP's container-IP-only reach.
 	ScopeTCPConnect = "tcp:connect"
+	// ScopeUnixConnect gates SSH stream-local forwarding.
+	ScopeUnixConnect = "unix:connect"
 	// ScopeUDPConnect gates the UDP tunnel endpoint, the same reach as
 	// ScopeTCPConnect for datagrams (ADR 0109 §4).
 	ScopeUDPConnect = "udp:connect"
@@ -52,6 +54,10 @@ const (
 	// ScopePoolControlPlaneChannel authorizes opening a pool's control-plane
 	// channel (ADR 26-10-30-875 §1).
 	ScopePoolControlPlaneChannel = "pool:control-plane-channel"
+	// ScopePoolPprof authorizes fetching a profile from one of a pool's
+	// processes through its agent's relay (ADR 26-11-24-418 §3). Nothing
+	// else carries it.
+	ScopePoolPprof = "pool:pprof"
 	// ScopeStatusRead authorizes only the sandbox-agent status endpoint, and
 	// ScopeInventoryRead only its inventory endpoint (ADR 26-10-11-657 §1).
 	// They are the two scopes MintSandboxAgentStatusTokens mints, hardcoded
@@ -65,6 +71,10 @@ const (
 	ClockSkew = 5 * time.Minute
 )
 
+// Store keeps the issuer key in server_state. Its reads must see every
+// committed write (database.DB.CurrentRead), never a replica that may lag:
+// whether the key exists decides whether this server makes one, and a lost
+// create is resolved by reading back the key another server committed.
 type Store interface {
 	GetServerState(ctx context.Context, key string) (*model.ServerState, error)
 	CreateServerState(ctx context.Context, state *model.ServerState) error

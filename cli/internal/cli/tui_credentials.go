@@ -176,16 +176,20 @@ func (d *apiDataSource) rejectionsHere(ctx context.Context) ([]tui.SecretRejecti
 	rejections := body.GetSecretRejections()
 	out := make([]tui.SecretRejection, 0, len(rejections))
 	for _, r := range rejections {
+		// The host is the one a discobox's request went to, and the names
+		// are whoever made the secret and the harness: the window and
+		// `discobox notify` draw them as given, so they arrive escaped
+		// (cli/REVIEW.md).
 		out = append(out, tui.SecretRejection{
 			SecretID:          r.SecretId,
-			SecretName:        strings.TrimSpace(r.SecretName.Or("")),
+			SecretName:        terminalSafe(strings.TrimSpace(r.SecretName.Or(""))),
 			SecretType:        string(r.SecretType.Or("")),
-			Host:              strings.TrimSpace(r.Host),
+			Host:              terminalSafe(strings.TrimSpace(r.Host)),
 			Reason:            string(r.Reason),
-			EnvName:           strings.TrimSpace(r.EnvName.Or("")),
+			EnvName:           terminalSafe(strings.TrimSpace(r.EnvName.Or(""))),
 			SandboxID:         strings.TrimSpace(r.SandboxId.Or("")),
 			HarnessConfigID:   strings.TrimSpace(r.HarnessConfigId.Or("")),
-			HarnessConfigName: strings.TrimSpace(r.HarnessConfigName.Or("")),
+			HarnessConfigName: terminalSafe(strings.TrimSpace(r.HarnessConfigName.Or(""))),
 			FirstSeen:         r.FirstSeenAt,
 			LastSeen:          r.LastSeenAt,
 		})
@@ -402,14 +406,15 @@ func (d *apiDataSource) ApproveTrustRequest(ctx context.Context, server string, 
 	return nil
 }
 
-// DenyTrustRequest answers a trust request no.
-func (d *apiDataSource) DenyTrustRequest(ctx context.Context, server, requestID string) error {
+// DenyTrustRequest answers a trust request no, with the person's message to
+// the box, if any.
+func (d *apiDataSource) DenyTrustRequest(ctx context.Context, server, requestID, message string) error {
 	window := d
 	d, err := d.on(ctx, server)
 	if err != nil {
 		return err
 	}
-	res, err := d.client.DenyTrustRequest(ctx, apiclientgen.DenyTrustRequestParams{
+	res, err := d.client.DenyTrustRequest(ctx, denyBody(message), apiclientgen.DenyTrustRequestParams{
 		ProjectId: d.projectID,
 		RequestId: requestID,
 	})
@@ -420,6 +425,9 @@ func (d *apiDataSource) DenyTrustRequest(ctx context.Context, server, requestID 
 		return err
 	}
 	window.answered(server, requestID)
+	if message != "" {
+		return checkDenyMessageKept(ctx, d.client, d.projectID, deniedTrustRequest, requestID)
+	}
 	return nil
 }
 
@@ -761,14 +769,15 @@ func (d *apiDataSource) RefreshSecret(ctx context.Context, server string, renewa
 	return nil
 }
 
-// DenyCredentialRequest answers a request no.
-func (d *apiDataSource) DenyCredentialRequest(ctx context.Context, server, requestID string) error {
+// DenyCredentialRequest answers a request no, with the person's message to
+// the box, if any.
+func (d *apiDataSource) DenyCredentialRequest(ctx context.Context, server, requestID, message string) error {
 	window := d
 	d, err := d.on(ctx, server)
 	if err != nil {
 		return err
 	}
-	res, err := d.client.DenySecretRequest(ctx, apiclientgen.DenySecretRequestParams{
+	res, err := d.client.DenySecretRequest(ctx, denyBody(message), apiclientgen.DenySecretRequestParams{
 		ProjectId: d.projectID,
 		RequestId: requestID,
 	})
@@ -779,6 +788,9 @@ func (d *apiDataSource) DenyCredentialRequest(ctx context.Context, server, reque
 		return err
 	}
 	window.answered(server, requestID)
+	if message != "" {
+		return checkDenyMessageKept(ctx, d.client, d.projectID, deniedSecretRequest, requestID)
+	}
 	return nil
 }
 
@@ -931,30 +943,40 @@ func (d *apiDataSource) DeleteSecret(ctx context.Context, server, secretID strin
 	return expectNoContent[apiclientgen.DeleteSecretNoContent](res)
 }
 
-func (d *apiDataSource) DecideAdoptionRequest(ctx context.Context, server, requestID string, approve bool) error {
+func (d *apiDataSource) ApproveAdoptionRequest(ctx context.Context, server, requestID string) error {
 	window := d
 	source, err := d.on(ctx, server)
 	if err != nil {
 		return err
 	}
-	if approve {
-		res, err := source.client.ApproveAdoptionRequest(ctx, apiclientgen.ApproveAdoptionRequestParams{ProjectId: source.projectID, RequestId: requestID})
-		if err != nil {
-			return err
-		}
-		if _, err := expectResponse[apimodel.AdoptionRequest](res); err != nil {
-			return err
-		}
-	} else {
-		res, err := source.client.DenyAdoptionRequest(ctx, apiclientgen.DenyAdoptionRequestParams{ProjectId: source.projectID, RequestId: requestID})
-		if err != nil {
-			return err
-		}
-		if err := expectNoContent[apiclientgen.DenyAdoptionRequestNoContent](res); err != nil {
-			return err
-		}
+	res, err := source.client.ApproveAdoptionRequest(ctx, apiclientgen.ApproveAdoptionRequestParams{ProjectId: source.projectID, RequestId: requestID})
+	if err != nil {
+		return err
+	}
+	if _, err := expectResponse[apimodel.AdoptionRequest](res); err != nil {
+		return err
 	}
 	window.answered(server, requestID)
+	return nil
+}
+
+func (d *apiDataSource) DenyAdoptionRequest(ctx context.Context, server, requestID, message string) error {
+	window := d
+	source, err := d.on(ctx, server)
+	if err != nil {
+		return err
+	}
+	res, err := source.client.DenyAdoptionRequest(ctx, denyBody(message), apiclientgen.DenyAdoptionRequestParams{ProjectId: source.projectID, RequestId: requestID})
+	if err != nil {
+		return err
+	}
+	if err := expectNoContent[apiclientgen.DenyAdoptionRequestNoContent](res); err != nil {
+		return err
+	}
+	window.answered(server, requestID)
+	if message != "" {
+		return checkDenyMessageKept(ctx, source.client, source.projectID, deniedAdoptionRequest, requestID)
+	}
 	return nil
 }
 
@@ -1004,29 +1026,39 @@ func (d *apiDataSource) BindingHistory(ctx context.Context, server, secretID str
 	return out, nil
 }
 
-func (d *apiDataSource) DecideAPIAccessRequest(ctx context.Context, server, requestID string, approve bool) error {
+func (d *apiDataSource) ApproveAPIAccessRequest(ctx context.Context, server, requestID string) error {
 	window := d
 	source, err := d.on(ctx, server)
 	if err != nil {
 		return err
 	}
-	if approve {
-		res, err := source.client.ApproveAPIAccessRequest(ctx, apiclientgen.ApproveAPIAccessRequestParams{ProjectId: source.projectID, RequestId: requestID})
-		if err != nil {
-			return err
-		}
-		if _, err := expectResponse[apimodel.APIAccessRequest](res); err != nil {
-			return err
-		}
-	} else {
-		res, err := source.client.DenyAPIAccessRequest(ctx, apiclientgen.DenyAPIAccessRequestParams{ProjectId: source.projectID, RequestId: requestID})
-		if err != nil {
-			return err
-		}
-		if err := expectNoContent[apiclientgen.DenyAPIAccessRequestNoContent](res); err != nil {
-			return err
-		}
+	res, err := source.client.ApproveAPIAccessRequest(ctx, apiclientgen.ApproveAPIAccessRequestParams{ProjectId: source.projectID, RequestId: requestID})
+	if err != nil {
+		return err
+	}
+	if _, err := expectResponse[apimodel.APIAccessRequest](res); err != nil {
+		return err
 	}
 	window.answered(server, requestID)
+	return nil
+}
+
+func (d *apiDataSource) DenyAPIAccessRequest(ctx context.Context, server, requestID, message string) error {
+	window := d
+	source, err := d.on(ctx, server)
+	if err != nil {
+		return err
+	}
+	res, err := source.client.DenyAPIAccessRequest(ctx, denyBody(message), apiclientgen.DenyAPIAccessRequestParams{ProjectId: source.projectID, RequestId: requestID})
+	if err != nil {
+		return err
+	}
+	if err := expectNoContent[apiclientgen.DenyAPIAccessRequestNoContent](res); err != nil {
+		return err
+	}
+	window.answered(server, requestID)
+	if message != "" {
+		return checkDenyMessageKept(ctx, source.client, source.projectID, deniedAPIAccessRequest, requestID)
+	}
 	return nil
 }

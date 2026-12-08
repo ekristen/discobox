@@ -80,11 +80,15 @@ type ServiceConfig struct {
 	// SecretEnv returns the sandbox's current secret-bound
 	// envName->sentinel map, read live from the secrets file (ADR 0012 §3)
 	// for rendering harness files. Execution environments are owned by Execs.
-	SecretEnv    func() map[string]string
-	ExecDefaults config.ExecDefaults
-	Units        execs.UnitManager
-	Installer    Installer
-	PrimaryState PrimaryStateStore
+	SecretEnv func() map[string]string
+	// SecretMetadata returns the per-variable secret metadata beside the
+	// secrets file (ADR 26-12-03-730), which the capture manager publishes to
+	// the harness's launcher with the sentinels. Nil is none.
+	SecretMetadata func() map[string]sandboxconfig.SecretMetadata
+	ExecDefaults   config.ExecDefaults
+	Units          execs.UnitManager
+	Installer      Installer
+	PrimaryState   PrimaryStateStore
 	// Prompt is the sandbox's initial prompt, retained so the primary terminal
 	// can be relaunched on demand (it is ignored once the primary has launched
 	// once and relaunch uses the harness's relaunch command instead).
@@ -135,9 +139,12 @@ type Service struct {
 	installingMu sync.Mutex
 	// wake is the DISCOBOX_WAKE value the next launch of the primary carries:
 	// the due wakes and notes for the next start boot handed over (HandWake),
-	// given to one launch only.
+	// given to one launch only. wakeTaken is whether a launch of the primary
+	// has taken it since this agent started, after which the boot's handover
+	// is over and HandWake adds nothing.
 	wakeMu     sync.Mutex
 	wake       string
+	wakeTaken  bool
 	installing map[string]struct{}
 
 	// launchMu guards launches, the in-flight terminal launches keyed by what
@@ -372,14 +379,7 @@ func (s *Service) Revive(ctx context.Context, id string) (execs.Exec, error) {
 // A harness terminal that exited, failed or was lost relaunches; a live one,
 // and any terminal that is not a harness's, does not.
 func (s *Service) Relaunches(exec execs.Exec) bool {
-	if HarnessID(exec) == "" {
-		return false
-	}
-	switch exec.Status {
-	case execs.StatusLost, execs.StatusExited, execs.StatusFailed:
-		return true
-	}
-	return false
+	return HarnessID(exec) != "" && exec.Status.Ended()
 }
 
 // launching reports whether a launch under key is in flight, which a caller
@@ -459,16 +459,22 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 	// Taken only now, and given back if the relaunch fails, so a failed
 	// launch does not cost the wakes boot handed over.
 	var wake string
-	if IsPrimary(exec) {
+	primary := IsPrimary(exec)
+	if primary {
 		if wake = s.takeWake(); wake != "" {
 			env[WakeEnv] = wake
 		}
 	}
+	giveBack := func() {
+		if primary {
+			s.returnWake(wake)
+		}
+	}
 	startup := reviveStartupCommand(harness, harnessID, s.bootPrompt)
-	if IsPrimary(exec) {
+	if primary {
 		startup, err = s.primaryStartupCommand(startup)
 		if err != nil {
-			s.returnWake(wake)
+			giveBack()
 			return execs.Exec{}, err
 		}
 	}
@@ -479,19 +485,23 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 		StartupCommand: startup,
 	})
 	if err != nil {
-		s.returnWake(wake)
+		giveBack()
 		return execs.Exec{}, err
 	}
 	started, err := s.execs.Start(ctx, revived.ID)
 	if err != nil {
-		s.returnWake(wake)
+		giveBack()
 	}
 	return started, err
 }
 
-// primaryStartupCommand composes the source's gate with the resolved command.
-// Validation and interactive execution belong to the foreground runner, never
-// to readiness or the lifecycle lock (ADR 26-11-05-719).
+// primaryStartupCommand composes the platform's primary runner with the
+// resolved command. The runner runs the source's gate, then the harness as
+// its child, and reports how the harness ended (ADR 26-12-01-895), so every
+// harness runs under it. Validation and interactive execution belong to the
+// runner, never to readiness or the lifecycle lock (ADR 26-11-05-719). A
+// primary that types nothing (the shell harness) is composed only when the
+// source has a gate to run: with no harness there is nothing to report.
 func (s *Service) primaryStartupCommand(command []string) ([]string, error) {
 	if runtime.GOOS != "linux" {
 		return command, nil
@@ -500,9 +510,11 @@ func (s *Service) primaryStartupCommand(command []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = os.Lstat(filepath.Join(root, ".discobox", "scripts", "pre-harness"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return command, nil
+	if len(command) == 0 {
+		_, err = os.Lstat(filepath.Join(root, ".discobox", "scripts", "pre-harness"))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
 	}
 	// Include invalid and unreadable entries: the runner reports the failure
 	// in the terminal and leaves the login shell available for recovery.
@@ -546,36 +558,55 @@ func resumeStartupCommand(harness config.Harness) []string {
 // not know it.
 const WakeEnv = "DISCOBOX_WAKE"
 
-// HandWake sets the wakes and notes the next launch of the primary terminal
-// carries in WakeEnv. Boot calls it before it ensures the primary, which is the only
-// place a wake is handed over; whichever launches the primary first — boot or
-// an attach that beat it — takes them.
-func (s *Service) HandWake(paths []string) {
+// HandWake adds wakes and notes to what the boot's launch of the primary
+// terminal carries in WakeEnv, and reports whether it will carry them. Boot
+// calls it before it ensures the primary, which is the only place a wake is
+// handed over; whichever launches the primary first — boot or an attach that
+// beat it — takes them. A wake its pool names after boot, one the sandbox's
+// clock had not reached (ADR 26-12-05-903 §3), joins them only while that
+// launch has not taken them yet: false once it has, and the caller keeps the
+// wakes for the next start instead.
+func (s *Service) HandWake(paths []string) bool {
 	s.wakeMu.Lock()
-	s.wake = strings.Join(paths, "\n")
-	s.wakeMu.Unlock()
+	defer s.wakeMu.Unlock()
+	if s.wakeTaken {
+		return false
+	}
+	if len(paths) > 0 {
+		if s.wake != "" {
+			s.wake += "\n"
+		}
+		s.wake += strings.Join(paths, "\n")
+	}
+	return true
 }
 
-// takeWake returns the wakes the primary's launch carries, once.
+// takeWake returns the wakes the primary's launch carries, once, and ends the
+// boot's handover.
 func (s *Service) takeWake() string {
 	s.wakeMu.Lock()
 	defer s.wakeMu.Unlock()
 	wake := s.wake
 	s.wake = ""
+	s.wakeTaken = true
 	return wake
 }
 
 // returnWake gives back the wakes a launch took and did not complete, for the
-// next launch of the primary to carry.
+// next launch of the primary to carry: the boot's handover is not over until
+// a launch has carried it, even an empty one, which a wake its pool names
+// later may still join.
 func (s *Service) returnWake(wake string) {
-	if wake == "" {
-		return
-	}
 	s.wakeMu.Lock()
 	defer s.wakeMu.Unlock()
-	if s.wake == "" {
+	switch {
+	case wake == "":
+	case s.wake == "":
 		s.wake = wake
+	default:
+		s.wake = wake + "\n" + s.wake
 	}
+	s.wakeTaken = false
 }
 
 // markInstalling records that an exec's harness setup is running.

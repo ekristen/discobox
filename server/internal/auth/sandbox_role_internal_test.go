@@ -138,6 +138,8 @@ func TestSandboxRoleDeliversSourceToTheDiscoboxesItCreated(t *testing.T) {
 		{"complete its worker's push", roleLead, http.MethodPost, "/projects/default/sandboxes/sbx-worker/complete-source-push", http.StatusOK},
 		{"pin its worker's source", roleLead, http.MethodPost, "/projects/default/sandboxes/sbx-worker/git-origins/primary.git/pin", http.StatusOK},
 		{"pin a person's source", roleLead, http.MethodPost, "/projects/default/sandboxes/sbx-persons/git-origins/primary.git/pin", http.StatusForbidden},
+		{"refresh its worker's source", roleLead, http.MethodPost, "/projects/default/sandboxes/sbx-worker/sources/primary/pull", http.StatusOK},
+		{"refresh a person's source", roleLead, http.MethodPost, "/projects/default/sandboxes/sbx-persons/sources/primary/pull", http.StatusForbidden},
 		{"push into a person's discobox", roleLead, http.MethodPost, "/projects/default/sandboxes/sbx-persons/git-origins/primary.git/git-receive-pack", http.StatusForbidden},
 		{"push into its creator", roleWorker, http.MethodPost, "/projects/default/sandboxes/sbx-lead/git-origins/primary.git/git-receive-pack", http.StatusForbidden},
 		// What a pool's cache remembers of a remote is a project member's to
@@ -406,6 +408,7 @@ func TestSandboxRoleReadsItsProjectsPools(t *testing.T) {
 		{"make a pool the default", roleLead, http.MethodPost, "/projects/default/pools/pool-1/default", http.StatusForbidden},
 		{"clear a pool's cache", roleLead, http.MethodPost, "/projects/default/pools/pool-1/clear-cache", http.StatusForbidden},
 		{"read a pool's logs", roleLead, http.MethodGet, "/projects/default/pools/pool-1/logs", http.StatusForbidden},
+		{"profile a pool's process", roleLead, http.MethodGet, "/projects/default/pools/pool-1/pprof/proxy/profile", http.StatusForbidden},
 		{"read the project", roleLead, http.MethodGet, "/projects/default", http.StatusForbidden},
 		{"read pools without the API", Principal{Type: PrincipalTypeSandbox, SandboxID: "sbx-persons", ProjectID: "proj-1", UserID: "user-1"}, http.MethodGet, "/projects/default/pools", http.StatusForbidden},
 	})
@@ -419,7 +422,7 @@ func TestAdoptionTransfersEveryChildRouteAndNoSecretValues(t *testing.T) {
 	if err := st.CreateAdoptionRequest(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DecideAdoptionRequest(ctx, "proj-1", req.ID, "user-1", true); err != nil {
+	if _, err := st.ApproveAdoptionRequest(ctx, "proj-1", req.ID, "user-1"); err != nil {
 		t.Fatal(err)
 	}
 	authorizer := SandboxRoleAuthorizer{Store: st}
@@ -469,7 +472,7 @@ func TestAdoptionAwayRevokesCreatorAndRestrictedParentCanRelease(t *testing.T) {
 	if err := st.CreateAdoptionRequest(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DecideAdoptionRequest(ctx, "proj-1", req.ID, "user-1", true); err != nil {
+	if _, err := st.ApproveAdoptionRequest(ctx, "proj-1", req.ID, "user-1"); err != nil {
 		t.Fatal(err)
 	}
 	authorizer := SandboxRoleAuthorizer{Store: st}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
@@ -72,6 +73,22 @@ type Image struct {
 	// restricted discobox on it, and never restrict anything themselves
 	// (ADR 26-10-01-032 §3).
 	EgressHosts []string `json:"egressHosts,omitempty"`
+	// Hooks is what the image's own hook wiring publishes (ADR 26-12-01-879
+	// §1). nil is undeclared — a bundle from before the field, or one
+	// Discobox did not build — and `wait --until` checks nothing against it.
+	Hooks *ImageHooks `json:"hooks,omitempty"`
+}
+
+// ImageHooks is the hook events a harness's wiring publishes, and the
+// provider it publishes them under (`discobox-hook-publish --provider`), which
+// is what a hook's canonical name is looked up by (CanonicalHookEvent). The
+// provider need not be the harness's ID: codex's ID is "codex", and its hooks
+// publish as "codex-cli".
+type ImageHooks struct {
+	Provider string `json:"provider,omitempty"`
+	// Events is never nil once declared: an empty list is a harness that
+	// publishes no hook, as shell.
+	Events []string `json:"events"`
 }
 
 // retiredImageKeys are harness keys a bundle once declared for the configure
@@ -171,10 +188,16 @@ type RejectionRule struct {
 	// "/v1/messages" and "/v1/messages/batches", never "/v1/messagesX". The
 	// query is not part of the match. Empty is every path on the host.
 	Paths []string `json:"paths,omitempty"`
+	// Statuses are the statuses besides 401 that mean the upstream refused
+	// the credential on a request this rule covers (ADR 26-12-01-379 §1): the
+	// proxy retries and reports them as it does a 401, and passes any other
+	// through untouched. A 401 always refuses and is never listed. Empty is a
+	// 401 alone.
+	Statuses []int `json:"statuses,omitempty"`
 }
 
 // Validate reports whether the rule names a host and paths a request can be
-// matched against.
+// matched against, and statuses that can say a credential was refused.
 func (r RejectionRule) Validate() error {
 	host := strings.ToLower(strings.TrimSpace(r.Host))
 	if host == "" {
@@ -194,6 +217,23 @@ func (r RejectionRule) Validate() error {
 			return fmt.Errorf("rejectionScope path %q must be an absolute path with no query", path)
 		}
 	}
+	seen := map[int]bool{}
+	for _, status := range r.Statuses {
+		switch {
+		case status == http.StatusUnauthorized:
+			// Listing it would read as if a 401 could be left out.
+			return errors.New("rejectionScope status 401 always refuses and is not listed")
+		case status == http.StatusProxyAuthRequired, status == http.StatusTooManyRequests:
+			// A 407 is about the proxy and a 429 is load: neither is the
+			// upstream's view of the credential.
+			return fmt.Errorf("rejectionScope status %d does not say the credential was refused", status)
+		case status < 400 || status > 499:
+			return fmt.Errorf("rejectionScope status %d must be a 4xx", status)
+		case seen[status]:
+			return fmt.Errorf("rejectionScope status %d is listed twice", status)
+		}
+		seen[status] = true
+	}
 	return nil
 }
 
@@ -206,7 +246,9 @@ const (
 	// the harness config installs, and the variable is deliberately **not**
 	// exported. The sentinel is still minted and still published to the
 	// sandbox's secret map, so a credential document can bind it by name;
-	// only the environment export is withheld.
+	// only the environment export is withheld. A launcher may write the file
+	// itself for a binding with no document, as Claude Code's does for
+	// CLAUDE_CODE_OAUTH_TOKEN (ADR 26-12-03-730).
 	//
 	// Withholding it is the point, not a tidiness preference. A CLI that reads
 	// both prefers the variable, and a credential arriving that way carries

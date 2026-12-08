@@ -238,7 +238,7 @@ Two things are the handler's own:
   which record they are. Errors after the first byte end the response rather
   than appending an explanation into the log.
 - The client disconnecting closes the stream. That is what stops the driver —
-  a `journalctl` on the pool host, an SSH connection to a droplet — and a read
+  a `journalctl` on the pool host, a guest process over a VM's session — and a read
   of an idle followed log blocks until the next line, which may never come, so
   the handler cannot wait to notice on its next write.
 
@@ -570,6 +570,15 @@ keeps it. Over those transports the ID is the server's word rather than
 something the connection proved (ADR 0117 §3). `serverPeer` refuses to report
 the zero ID, which renders as a well-formed address that reaches nothing.
 
+The key file is written once, never regenerated implicitly, by
+[`privatefs.WriteExclusive`](../internal/privatefs): staged in a directory
+restricted to this user and hard-linked into place, so it is private from the
+moment it exists (a mode grants nothing on Windows) and always either absent or
+complete; the loser of a generation race reloads the winner's bytes. An
+existing key is restricted again on every load, best-effort: a failure is
+logged and the key used as it is. Only the key file is restricted, not the
+data directory or the database in it.
+
 Unlike `GET /ssh` it is **authenticated**. `/ssh` is public because
 `ssh-config` reads it before any credential exists; nothing needs a peer ID
 before authentication, and a public path is a decision to defend forever. It is
@@ -749,7 +758,8 @@ writes development image tags there — so the dev loop asks for it by name
 The SSH control-plane ingress (ADR 0024) binds **no listener of its own**. It is
 served on the router, at `GET /ssh/connect`, so it is reachable wherever the API
 is and there is no second endpoint to configure, publish, or firewall (ADR
-0057). `GET /ssh` serves the host key clients pin, and nothing else: there is no
+0057). `GET /ssh` serves the host key clients pin, kept sealed in the database
+(ADR 26-12-01-961), and nothing else: there is no
 address to discover and no way to turn SSH off. See
 [`internal/sshd/DESIGN.md`](internal/sshd/DESIGN.md).
 
@@ -782,7 +792,10 @@ keeps a wrong answer cheap: a refusal after the singleton lock would have
 already asked the incumbent server to shut down, costing the user a working
 server rather than only the one that will not start. A server that exits here
 has not bound its listeners, so the CLI reports it from the launch log
-(`endpoint.EnsureRunning`) rather than from a phase.
+(`endpoint.EnsureRunning`) rather than from a phase. A server with
+`installDefaultProvider` off skips it: it is meant to drive remote providers,
+and a pool of the platform's provider that it already has, or is given later,
+meets a missing component at its first create instead.
 
 A server that seeded **no harness** does not hand over at all. Seeding tolerates
 an image it cannot inspect, because the harnesses that did seed still run;
@@ -803,8 +816,10 @@ Handing over is not yet being ready. There are three states
 | `upgrading_pools` | every route serves | `503` | a pool registered before this start has not yet been brought onto this server's agent; `poolsUpgrading` counts them |
 | `ready` | every route serves | `200` | the router is serving and every such pool is upgraded — or `health.PoolUpgradeWait` (5m) ran out, and `poolsUpgrading` and a warning count those still upgrading until none is; a pool held back while its last handover drains (`sandbox.ErrPoolSlotDraining`) gets a warning of its own, apart from one stuck |
 
-`/healthz` answers anyone, before authentication, so it counts pools and never
-names them; the log names each and what it waits on.
+`/healthz` answers anyone, before authentication. It counts every pool, and
+names only those with an error, beside that error in `poolErrors` (at most
+`health.MaxPoolErrors`, by name), while it counts them (ADR 26-12-02-231);
+the log names each pool and what it waits on.
 
 `startupHandler` answers every route itself until handover, and `/healthz`
 after it, from `pools.UpgradeWatch` (ADR 26-11-14-624; see
@@ -852,18 +867,38 @@ no metadata. A valid starting health response (HTTP 503 included) preserves the
 readiness allowance. Otherwise a three-second discovery grace yields an
 unreachable-holder error rather than an indefinite wait (ADR 26-11-04-074).
 The CLI passes its observed upgrade handoff in `DISCOBOX_SERVER_HANDOFF`, scoped
-to the endpoint it shut down. This is wait policy, never lock authority.
+to the endpoint it shut down. A holder whose own record says it is stopping
+(below) is waited for too, with no handoff known, up to
+`singletonStoppingAllowance`: its 10s drain, 30s service shutdown, the
+providers' close that follows with no deadline (a libkrun VM stop alone can
+take a minute), and a margin. Past it the holder is reported as stuck. A known
+handoff keeps its five minutes (`health.LockWait`) even when the holder also
+says it is stopping, as it does on every accepted shutdown. A holder with no
+marker that cannot be reached keeps the three-second grace, started again
+when a holder stops saying it is stopping while the lock is still held (a new
+holder not bound yet, or a release between removing the record and
+unlocking). This is wait policy, never lock authority.
 
 Singleton refusal is atomically written to the launcher's private per-launch
 error record, so a systemd-owned child can report its diagnostic directly too.
-The launcher removes its record when startup completes or fails.
+Each pass of a wait is written the same way to the launcher's wait record
+(`endpoint.StartupWaitFileEnv`), which is how the CLI tells a server that cannot
+listen yet from one that never came up (see the CLI's
+[autolaunch](../cli/DESIGN.md)). The launcher creates both before the launch and
+removes them when startup completes or fails; the server never recreates one
+that is gone.
 
 The holder atomically publishes its PID and listen endpoints in private
-`server-holder.json` beside the lock, removing it before normal unlock. This
-advisory record supplies diagnostics only: missing, malformed and stale records
-cannot block a free lock or authorize shutdown. `Run` takes the lock first and
-releases it last, after listener and database cleanup. The kernel releases it
-on process death, including `SIGKILL`.
+`server-holder.json` beside the lock, removing it before normal unlock. `Run`
+republishes it with `stopping` before anything closes its listeners (a
+`/shutdown`, a signal, serve failing), because from then until the lock is
+released (seconds, while a libkrun pool VM powers off) the holder can be
+neither reached nor asked to leave. The record is advisory: missing, malformed
+and stale records cannot block a free lock or authorize shutdown. `stopping`
+is read on every pass of a wait, and counts only while the lock names a
+running holder (`filelock.ReadHolder`) and that is the record's PID, so a
+record left by a holder killed mid-shutdown is not evidence. `Run` takes the
+lock first and releases it last, after listener and database cleanup. The kernel releases it on process death, including `SIGKILL`.
 
 ## Why the Server Stopped
 
@@ -905,7 +940,10 @@ optional so normal server startup does not require an observability backend.
 
 Go's pprof endpoints are opt-in through `pprofListen`
 (`DISCOBOX_PPROF_LISTEN`): a loopback `host:port`, validated at load, with
-wildcard and other addresses refused, and `off` or empty opening nothing. `Run`
+wildcard and other addresses refused, and `off` or empty opening nothing. The
+listener is [`pkg/pprofserve`](../pkg/pprofserve), which a pool's agent, proxy
+and BuildKit mediator start by the same rules
+([`pool-agent/DESIGN.md#runtime-observability`](../pool-agent/DESIGN.md#runtime-observability)). `Run`
 binds it after the singleton lock, on its own `http.Server` and mux, never on
 the API router or `listenAll`, so no API transport reaches it. Loopback is not
 enough on its own: Docker Desktop forwards `host.docker.internal` to the host's
@@ -919,6 +957,20 @@ local user can read, and opens it in `go tool pprof`. Outside the dev loop,
 set `pprofListen` in `server.yaml`: the environment variable does not reach a
 server the CLI launches as a systemd user unit, which takes only the variables
 the CLI forwards.
+
+A pool's processes are profiled through the server instead
+([ADR 26-11-24-418](../docs/adr/26-11-24-418-a-pool-serves-pprof-on-its-loopback-and-an-admin-fetches-it-through-its-agent.md)).
+`/projects/{projectId}/pools/{poolId}/pprof/{process}/{profile}?seconds=N` is
+hand-wired beside the pool's console and logs, and is a person's as they are.
+The pool service refuses it on a pool with `profiling` off. Otherwise it asks
+the pool's runtime, which mints a `pool:pprof` token, a scope nothing else
+carries, and streams the agent's relay of the profile back. Nothing is kept.
+The body is an attachment with `nosniff`, and a read that fails part way aborts
+the connection. `discobox admin pool pprof` writes it to a file, and
+`task dev:pool-pprof` opens it. The dev loop seeds its default pool with
+`profiling` on (`defaultPoolProfiling`). The
+[`dev:released-images` task](../pkg/releasemanifest/DESIGN.md#development)
+defaults it off for compatibility with older pool agents.
 
 A server's output is kept in `<stateDir>/server.log` (`endpoint.ServerLogPath`),
 which `discobox admin server logs` reads back. Its size is checked when a launch
@@ -1000,16 +1052,13 @@ never moves a running sandbox, and they are what the pool lets the box fetch
   restarting it if it was running and leaving it stopped if it was not (ADR
   0021) — or, for a moved platform alone, restarts it into the new one. There
   is no upgrade operation and no upgrade counter.
-- **A stopped sandbox follows its harness bundle; a live one never moves.**
-  When a harness config's resolved bundle changes, `applyResolvedPins` runs
-  `UpgradeHarnessConfigSandboxes`, and when the release's platform reference
-  resolves somewhere new — first on every start — `UpgradePlatformSandboxes`
-  does the same for every project's sandboxes: the same re-pin as the action,
-  through the same `recordSandboxIntent`, for that config's sandboxes observed
-  stopped, and its failed sandboxes that are stopped or were never observed
-  (ADR 0082, ADR 0121). A project opts out with `sandboxUpgradePolicy: manual`.
-  No reconcile moves the pin; every other sandbox runs what it is pinned to
-  until somebody upgrades it.
+- **Automatic upgrades for stopped sandboxes are deferred.** A harness or
+  release digest change flags healthy stopped sandboxes without scheduling
+  reconciliation. An explicit start records the current re-pin and waits for
+  it before sending the start. A pool-managed wake can use its delivered
+  pins, and its next observed stop makes the upgrade check due. Settled failures
+  still retry on a digest change (ADR 0121). See
+  [sandbox upgrades](internal/resources/sandboxes/DESIGN.md#automatic-bundle-upgrades).
 - **A sandbox from before bundles is pinned to them regardless.** It carries
   the runnable harness image it ran and no platform pin, and no release
   builds that image any more, so `PinUndeliveredSandboxes` — on every start,
@@ -1191,6 +1240,23 @@ and treats a decode failure as "not reported", which the next report heals.
 Add lower-level `DESIGN.md` files next to packages when a package gains its own
 architecture rules. Keep this module-level doc focused on server boundaries and
 cross-package flow.
+
+## Offline uninstall teardown
+
+`discobox-server teardown --dry-run` loads the normal server configuration
+and reads the local SQLite database in a read-only transaction. The inventory
+identifies Docker pools by their project, pool, provider and daemon. It also
+identifies local VM and remote pools. Planning takes no server lock and
+contacts no Docker daemon.
+
+When applying the confirmed inventory from stdin, `teardown` takes the same
+data-directory lock as the server without asking an incumbent to stop. It
+refuses an inventory that has changed and calls the Docker provider's
+[pool removal path](providers/DESIGN.md#pool-runtime-lifecycle). It serves no
+requests, runs no migrations or reconcilers, and changes no database rows.
+It reports a daemon that cannot be reached separately from cleanup failures.
+The CLI owns the subsequent file deletion.
+See [ADR 26-12-02-918](../docs/adr/26-12-02-918-uninstall-has-the-staged-server-remove-its-pools-on-a-shared-docker-daemon.md).
 
 ## First-start provider warnings
 

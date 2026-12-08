@@ -36,6 +36,8 @@ const (
 	// dialing an arbitrary host:port from inside the sandbox's own network
 	// namespace, distinct from ScopeSandboxHTTP's container-IP-only reach.
 	ScopeTCPConnect = "tcp:connect"
+	// ScopeUnixConnect gates SSH stream-local forwarding.
+	ScopeUnixConnect = "unix:connect"
 	// ScopeUDPConnect gates the UDP tunnel endpoint, the same reach as
 	// ScopeTCPConnect for datagrams (ADR 0109 §4).
 	ScopeUDPConnect = "udp:connect"
@@ -52,6 +54,10 @@ const (
 	// channel the server holds to a pool that does not dial it (ADR
 	// 26-10-30-875 §1).
 	ScopePoolControlPlaneChannel = "pool:control-plane-channel"
+	// ScopePoolPprof authorizes fetching a profile from one of the pool's
+	// processes through the agent's relay (ADR 26-11-24-418 §3). Nothing
+	// else carries it.
+	ScopePoolPprof = "pool:pprof"
 )
 
 type signedTokenClaimsContextKey struct{}
@@ -103,6 +109,10 @@ func (c SignedTokenClaims) HasScope(scope string) bool {
 			}
 		case "tcp:*":
 			if strings.HasPrefix(scope, "tcp:") {
+				return true
+			}
+		case "unix:*":
+			if strings.HasPrefix(scope, "unix:") {
 				return true
 			}
 		case "udp:*":
@@ -397,7 +407,7 @@ func requiredPoolOperationScope(operation workerapi.OperationName) string {
 	switch operation {
 	case workerapi.PoolListSandboxesOperation, workerapi.PoolGetSandboxOperation:
 		return ScopeSandboxRead
-	case workerapi.PoolDiscoverCreateProtocolOperation, workerapi.PoolPullSandboxSourceOperation, workerapi.PoolCreateSandboxOperation,
+	case workerapi.PoolDiscoverCreateProtocolOperation, workerapi.PoolPullSandboxSourceOperation, workerapi.PoolRefreshSandboxSourceOperation, workerapi.PoolCreateSandboxOperation,
 		workerapi.PoolUpdateSandboxOperation,
 		workerapi.PoolArchiveSandboxOperation,
 		workerapi.PoolDeleteSandboxOperation,

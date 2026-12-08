@@ -148,9 +148,12 @@ const (
 var sandboxRole = []sandboxRoleRoute{
 	{method: http.MethodGet, path: "sandboxes"},
 	{method: http.MethodPost, path: "sandboxes"},
-	// The project's sandbox event stream, whole, as the listing above is:
-	// an event carries nothing the listing does not, and a box narrows the
-	// stream to the boxes it watches itself (ADR 26-11-01-560 §1).
+	// The project's sandbox event stream, whole, as the listing above is,
+	// and a box narrows the stream to the boxes it watches itself (ADR
+	// 26-11-01-560 §1). An event also carries each box's pending approval
+	// IDs and kinds and its offered harness change, which the listing does
+	// not; its refused credentials are withheld from a box's stream by the
+	// sandboxes resource (ADR 26-12-02-358 §3).
 	{method: http.MethodGet, path: "events"},
 	{method: http.MethodGet, path: "sandboxes/*", names: childDiscobox},
 	{method: http.MethodPost, path: "sandboxes/*/secret-bindings", names: childDiscobox},
@@ -165,6 +168,11 @@ var sandboxRole = []sandboxRoleRoute{
 	// member's to fetch, and is not here.
 	{method: http.MethodPost, path: "sandboxes/*/git-origins/*/pin", names: withinCaller},
 	{method: http.MethodPost, path: "sandboxes/*/complete-source-push", names: withinCaller},
+	// Having the pool pull a source's remote, anonymously: a refresh of a
+	// delivered source's record of its remote, as a pool already pulls any
+	// public HTTPS remote for a create (ADR 26-11-24-142 §4). The service
+	// refuses a credential from a sandbox; a box never lends.
+	{method: http.MethodPost, path: "sandboxes/*/sources/*/pull", names: withinCaller},
 	// Reading and typing into a discobox's terminals (ADR 26-10-01-397 §1),
 	// and reading one's record, transcript, and events.
 	{method: http.MethodGet, path: "sandboxes/*/agent/execs", names: childDiscobox},

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 
+	"gorm.io/gorm"
+
 	"github.com/discobox-ai/discobox/proxy/egress"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -62,12 +64,44 @@ func (s *Service) GetAdoptionRequest(ctx context.Context, projectID, requestID s
 	return req, s.describeAdoption(ctx, req)
 }
 
-func (s *Service) DecideAdoptionRequest(ctx context.Context, projectID, requestID string, approve bool) (*model.AdoptionRequest, error) {
+// ApproveAdoptionRequest answers a request yes. Only a person may.
+func (s *Service) ApproveAdoptionRequest(ctx context.Context, projectID, requestID string) (*model.AdoptionRequest, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
 	if !ok || principal.Type != auth.PrincipalTypeUser {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer adoption requests")
 	}
-	result, err := s.store.DecideAdoptionRequest(ctx, projectID, requestID, principal.UserID, approve)
+	var result *model.AdoptionRequest
+	err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		var err error
+		result, err = txStore.ApproveAdoptionRequest(ctx, projectID, requestID, principal.UserID)
+		if err != nil {
+			return err
+		}
+		return s.MarkRequestAnsweredTx(ctx, txStore, txDB, projectID, result.RequesterSandboxID)
+	})
+	return result, apperrors.NotFound(err, "adoption request not found")
+}
+
+// DenyAdoptionRequest answers a request no, with the person's message to the
+// box that asked, if any (ADR 26-12-04-993). Only a person may.
+func (s *Service) DenyAdoptionRequest(ctx context.Context, projectID, requestID, message string) (*model.AdoptionRequest, error) {
+	principal, ok := auth.PrincipalFromContext(ctx)
+	if !ok || principal.Type != auth.PrincipalTypeUser {
+		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer adoption requests")
+	}
+	message, err := services.DenialMessage(message)
+	if err != nil {
+		return nil, err
+	}
+	var result *model.AdoptionRequest
+	err = s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		var err error
+		result, err = txStore.DenyAdoptionRequest(ctx, projectID, requestID, principal.UserID, message)
+		if err != nil {
+			return err
+		}
+		return s.MarkRequestAnsweredTx(ctx, txStore, txDB, projectID, result.RequesterSandboxID)
+	})
 	return result, apperrors.NotFound(err, "adoption request not found")
 }
 

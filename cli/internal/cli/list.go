@@ -9,6 +9,7 @@ import (
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 )
 
@@ -29,12 +30,16 @@ type sandboxFilter struct {
 // newListCommand lists every discobox in the project, on every server, from
 // whichever directory and machine it was created — what the console opens on
 // (ADR 26-10-10-954). --on, --source and --tag narrow it by what its own
-// SERVER, SOURCE and TAGS columns print.
+// SERVER, SOURCE and TAGS columns print. The archived discoboxes are left out
+// unless --archived is given, as the console leaves them out until A (ADR
+// 26-12-01-697); only the listing is narrowed, never the one names resolve
+// against.
 //
 // It differs from `admin box ls` in spanning the registered servers and in
 // those filters; that one is the primary's raw listing.
 func (a *App) newListCommand() *cobra.Command {
 	var filter sandboxFilter
+	var archived bool
 	cmd := &cobra.Command{
 		Use:     "ls",
 		Aliases: []string{"list"},
@@ -42,11 +47,30 @@ func (a *App) newListCommand() *cobra.Command {
 		Long: `List every discobox in the project, whichever directory and machine it was
 created from, with what each was cut from in the SOURCE column.
 
+The discoboxes "discobox rm" archived, or is archiving, are left out. They are
+kept until they are purged, and --archived lists them too, with STATE
+"archived", to find one to unarchive or purge. One whose archive failed is
+listed, with STATE "error".
+
 STATE says why a discobox that powered itself down is down: "stopped (idle)"
 is one that was idle for its pool's idle timeout, "paused (asleep)" or
-"stopped (asleep)" one an agent in it put to sleep, and "stopped (shell
-exited)" one whose primary terminal's shell exited. A plain "stopped" was
-stopped by a person, or went down any other way, a crash among them.
+"stopped (asleep)" one an agent in it put to sleep, "stopped (shell
+exited)" one whose primary terminal's shell exited, and "paused (waiting on
+you)" or "stopped (waiting on you)" one that was idle for its pool's idle
+timeout while waiting on a person, which answering its request starts again.
+A plain "stopped" was stopped by a person or went down another way, such
+as a crash. One stopped by a restart of its pool's VM says when and why in
+ERROR until it runs again.
+
+AGENT is what the program in a running discobox's primary terminal last said
+it was doing. Once that terminal has ended it says how: "exited", "failed" or
+"lost", or "oom-killed" when the kernel killed it for want of memory.
+
+ERROR is the discobox's error, or its features' provisioning. Without
+either, it says the last process the kernel killed in it for want of memory
+since it started: its name, the terminal it was in, and whether the memory
+that ran out was the discobox's own (discobox run --memory) or what it shares
+with other discoboxes.
 
 A discobox is idle while nothing is using it: its screen not changing, no
 client attached, and no keepalive lease taken inside it ("discobox-power
@@ -83,6 +107,7 @@ not answer is left out, and says so on stderr.`,
   discobox ls --source ~/src/api
   discobox ls --source https://github.com/acme/api.git
   discobox ls --on beta --tag wip --tag ticket=ENG-12
+  discobox ls --archived
   discobox ls -o json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -115,6 +140,15 @@ not answer is left out, and says so on stderr.`,
 			if err != nil {
 				return err
 			}
+			if !archived {
+				// The console's own test, on the state the row is drawn in:
+				// an archive that failed displays error and stays listed,
+				// to be retried or purged, as it does in the console. That
+				// is not sandboxArchived, the server's refusal test.
+				listed = slices.DeleteFunc(listed, func(row serverSandbox) bool {
+					return toTUIState(string(row.sandbox.Runtime.DisplayState.Or(""))) == tui.StateArchived
+				})
+			}
 			sandboxes := make([]apimodel.Sandbox, 0, len(listed))
 			var serverOf map[string]string
 			if len(set) > 1 {
@@ -133,6 +167,7 @@ not answer is left out, and says so on stderr.`,
 	cmd.Flags().StringVar(&filter.source, "source", "", "Only list the discoboxes whose SOURCE column is exactly this; - for the ones with no source")
 	cmd.Flags().StringVar(&filter.server, "on", "", "Only list the discoboxes on this server, by its name in the SERVER column")
 	cmd.Flags().StringArrayVar(&filter.tags, "tag", nil, "Only list discoboxes with this tag: KEY, or KEY=VALUE for that value; repeat to require several")
+	cmd.Flags().BoolVar(&archived, "archived", false, "Also list the archived discoboxes, which are kept until they are purged")
 	a.addQuietFlag(cmd)
 	return cmd
 }
@@ -140,7 +175,8 @@ not answer is left out, and says so on stderr.`,
 // listProjectSandboxes lists one server's sandboxes in the project, narrowed
 // to filter's source and tags; which server is the caller's to choose. It is
 // the listing behind `discobox ls`, shared with the commands that take a
-// discobox by name or offer a pick: they list the same discoboxes it does.
+// discobox by name or offer a pick: they list the same discoboxes it does,
+// the archived among them, which only `ls` itself leaves out unless asked.
 func (a *App) listProjectSandboxes(ctx context.Context, client *apiclientgen.Client, projectID string, filter sandboxFilter) ([]apimodel.Sandbox, error) {
 	selectors, err := sandboxmeta.ParseSelectors(filter.tags)
 	if err != nil {

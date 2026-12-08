@@ -37,6 +37,13 @@
 - Singleton refusal reaches the launching CLI through its per-launch error
   record, including systemd launches that have no child process handle. A
   useful log tail alone still left those launches reporting `never answered`.
+- A holder marks itself `stopping` on every accepted shutdown, so any bound on
+  the stopping wait is also a bound on the handoff drain unless it is applied
+  only with no handoff known. The first version of the marker cut every
+  handoff's five minutes to one.
+- Read the holder's `stopping` record on every pass of the lock wait, never
+  latch it: the lock can change hands between passes, and a latched marker
+  stopped the waiter probing a healthy new holder, then called it stuck.
 
 - Validate a WebSocket handshake and Origin before executing query-supplied
   commands. Rejecting an upgrade after opening the provider is too late: an
@@ -82,3 +89,10 @@
   `auditPoolReadTimeout` also cut off the healthy pool's SQLite lookup on a
   Windows runner (#2050), the same mistake the root `REVIEW.md` records for
   the watcher's `dockerCommandTimeout`.
+- A startup read that decides a first-writer-wins create of a `server_state`
+  row (the SSH host key's) reads through a handle that sees every committed
+  write (`database.DB.CurrentRead`, or the write handle), not the app store's
+  read pool. Why: on Postgres with a read DSN that pool is a replica that may
+  lag, so a server that lost the create reads back nothing and fails to start
+  instead of using the winner's key. The host key's load had this right, then
+  lost it when it moved into `NewApp`.

@@ -37,10 +37,14 @@
   `WorkingDir`. Removing the consumer removed the check and left a stored value
   unchecked (#234). Before deleting what reads a stored value, find what else
   the deletion stops refusing.
-- **Check a client-produced path with `Clean`, never `Rooted`.** `Rooted` is
-  the pool's placement reading: it refuses whitespace, so as a validity test it
-  refuses every repository whose path has a space in it, which the client
-  mirrors as is.
+- **Check source and home placement with `Rooted`.** Create rejects a source
+  directory, reference key or home that the pool's placement rules refuse
+  (#1667). The pool would otherwise use a fallback target for the source or
+  omit the supplied home and let the sandbox resolve it. Check other client-produced paths, such as working
+  directories, with `Clean` to validate the value the client sent.
+- **Preserve valid host paths when changing `Rooted`.** The CLI mirrors host
+  source and home paths, which can contain spaces. Tightening the placement
+  rules can make create reject paths the client already sends.
 
 ## Power on a sandbox's own request
 
@@ -102,8 +106,10 @@
   `poolAgentWaitCeiling` for its host and then settles, by design
   (`server/providers/DESIGN.md`); it waits on the older agent only.
 - **A delete never settles, the pool's own refusal included** (ADR 0022 §3).
-  It returns every removal failure unsettled and records nothing, so the box
-  reads `deleting` while the engine retries. Settled, a purge on a pool whose
+  It returns every removal failure unsettled and records no failure, so the
+  box reads `deleting` while the engine retries; the cause goes to the
+  sandbox's `DeleteError` alone (`recordDeleteError`, ADR 26-12-05-146), which
+  nothing reads as a failure. Settled, a purge on a pool whose
   host was away kept its data while its 409 promised a retry, and a
   retention's purge has no one to purge again (#928). Do not record the cause
   as `ErrorMessage` on an unsettled teardown either: `DisplayState` reads any
@@ -112,6 +118,14 @@
   first. The scan re-drives every row asking for deletion
   (`ListSandboxRefsBeingDeleted`), and `delete` restarts one settled before
   that fix as fresh intent, so it is not stranded.
+- **The one delete without a provider's confirmation is a pool whose
+  provider type this server cannot build** (`ProviderManager.Buildable`
+  false, on a loaded pool and instance; ADR 26-12-03-800 §4). Keep it that
+  narrow: never a fallback for a provider that fails to build or to answer,
+  which retries like any refusal. It is safe only because every type is
+  registered before the reconcile engine runs (`service.New`); a type
+  registered later would see its boxes' rows dropped while their data
+  stays. It logs a warning, because nothing it ran was removed.
 
 ## An action's wait
 
@@ -240,3 +254,22 @@
 - When first registration ends an initial-bootstrap wait, reset the ordinary
   readiness stall clock once. A silent bounded apply can outlast its old clock
   without changing display telemetry; registration need not report ready yet.
+
+- Every write that answers a request a sandbox made marks that sandbox's
+  power reconcile in the answer's own transaction (`MarkRequestAnsweredTx`,
+  or `SecretHolders.MarkRequestAnsweredTx` from the secrets service): a
+  credential or trust approve or deny, an adoption or API-access decision,
+  and any answer path added later. Why: a box idle while waiting on a person
+  is powered down `blocked`, and the reconcile that mark runs is the only
+  thing that wakes it on the answer (ADR 26-12-02-054 §4). An answer that
+  skips the mark leaves the box down with its request answered, and a mark
+  made after the commit is lost to a crash between the two.
+
+## The account a create defaults
+
+- **Whether a create's user names anything is `sandboxuser.Named`'s answer,
+  never a check of which fields were sent.** A user of blank strings is sent
+  but names nothing, and boot reads it as no user, so the image's own (root
+  on the built-in image). A first cut counted the fields set and let
+  `{"user":{"name":""}}` past the default account onto root (ADR
+  26-11-19-859). Convert with `SandboxUserFields.User` and ask `Named`.

@@ -1,6 +1,6 @@
 ---
 name: verify-recipes
-description: This repository's recipes for verifying a change at runtime inside a discobox — a CLI or console (TUI) change against the running `task dev` loop (opening the console in an isolated tmux, signalling it, forcing a real out-of-memory kill), the nested-Docker runc wrapper (runcca / the sandbox agent's `runc` personality) via docker run and kind, the pool proxy (`proxy/`) by driving traffic from a box of the dev pool, a pool behind a TLS-terminating edge (`wss` tunnels), the sandbox's DNS stub and nested-Docker name resolution, the runtime-config intake the pool delivers to its sandboxes, a pool route such as the asset API called as the dev pool (minting its assertion), a box's fetches from `assets.discobox.internal` (the pool's bundle cache), feature provisioning (bundle trees, provision.json, placeholders) in a dev box, a Docker pool's box (provisioning, enrollment, an in-place re-apply) and the server's release manifest export, a pool build (`docker build` in a box through the shared builder, its registry at `registry.discobox.internal`, a build through a tunnel), the files API (a box's `.../files/*` routes, curled through the dev server, and the CLI's uses of it), what a box's program reports over OSC 7501 (driving a primary terminal headless, real Claude Code in a dev box, a fake OSC-aware outer terminal for the console), the sandbox event stream (`discobox events` and its SSE route: resume, reset, a forced prune), the pool VM guest itself booted under QEMU with vhost-vsock (its units, `discobox-vsock-guest`, its Docker over VSOCK), and a change to a skill (`.agents/skills`, or one from the discobox-ai/skills skills source) via a headless agent in an isolated HOME. The generic `verify` skill (from the discobox-ai/skills skills source) reads it first and records what it learns here; Claude Code's built-in `/verify` does not know this name. Use when verifying a change to the discobox console, its terminal guard, anything reached from bare `./build/discobox`, the runc wrapper, the pool proxy, the DNS stub, the runtime-config intake, a pool route, a pool's box or its bundle, or a skill.
+description: This repository's recipes for verifying a change at runtime inside a discobox — a CLI or console (TUI) change against the running `task dev` loop (opening the console in an isolated tmux, signalling it, forcing a real out-of-memory kill), the nested-Docker runc wrapper (runcca / the sandbox agent's `runc` personality) via docker run and kind, the pool proxy (`proxy/`) by driving traffic from a box of the dev pool, a pool behind a TLS-terminating edge (`wss` tunnels), the sandbox's DNS stub and nested-Docker name resolution, the runtime-config intake the pool delivers to its sandboxes, a pool route such as the asset API called as the dev pool (minting its assertion), a box's fetches from `assets.discobox.internal` (the pool's bundle cache), feature provisioning (bundle trees, provision.json, placeholders) in a dev box, a Docker pool's box (provisioning, enrollment, an in-place re-apply) and the server's release manifest export, a pool build (`docker build` in a box through the shared builder, its registry at `registry.discobox.internal`, a build through a tunnel), the files API (a box's `.../files/*` routes, curled through the dev server, and the CLI's uses of it), what a box's program reports over OSC 7501 (driving a primary terminal headless, real Claude Code in a dev box, a fake OSC-aware outer terminal for the console), the sandbox event stream (`discobox events` and its SSE route: resume, reset, a forced prune), `discobox notify` and the console's bell (a stand-in API and session D-Bus, no box needed), the pool VM guest itself booted under QEMU with vhost-vsock (its units, `discobox-vsock-guest`, its Docker over VSOCK), and a change to a skill (`.agents/skills`, or one from the discobox-ai/skills skills source) via a headless agent in an isolated HOME. The generic `verify` skill (from the discobox-ai/skills skills source) reads it first and records what it learns here; Claude Code's built-in `/verify` does not know this name. Use when verifying a change to the discobox console, its terminal guard, anything reached from bare `./build/discobox`, the runc wrapper, the pool proxy, the DNS stub, the runtime-config intake, a pool route, a pool's box or its bundle, or a skill.
 ---
 
 # Verifying the console
@@ -122,7 +122,7 @@ lags it by the 15s poll). `d cp` scripts into `/tmp`.
   `~/.claude.json` in, accept the trust dialog (`Down Enter`), and run with
   `--permission-mode default` to get a permission prompt. Leave it with
   `/exit` Enter: two `C-c` sent a second apart did not exit it, and the next
-  `send` became a prompt it acted on. `d wait <id> --until finished --until
+  `send` became a prompt it acted on. `d wait <id> --until done --until idle --until error --until
   blocked` returns on its turn's end or its prompt.
 - The console speaks OSC 7501 only to a terminal that answers its probe, and
   tmux does not. Run it under a Python `pty.fork()` stand-in that answers
@@ -147,6 +147,36 @@ and `admin box purge` (it takes `</dev/null`, no `--yes`).
   then watch `select * from sandbox_event_log` for `pruned_through`.
 - An edit rebuilds and restarts the server under a running `d events`: it
   should reconnect and print nothing twice.
+
+# Verifying `discobox notify` and the console's bell (ADR 26-12-02-939)
+
+Both need a box that files a request. With the dev loop up: `d run -d -H
+shell --no-source -p x`, `d rename` it (so the notification's name is shown
+to be the listed one, not the handle), then `d exec <box> --
+discobox-access request -name N -env-var V -hosts H -justification '...'`
+for each request; `d rm` and `admin box purge` deny them afterwards. For
+the paths one box cannot reach (a refusal on several boxes, a server
+restart, a reset), drive the real binaries against a stand-in API instead:
+a small Python `ThreadingHTTPServer`
+that answers `/projects`, `/projects/<p>`, `.../sandboxes` (and
+`.../sandboxes/<id>` for the listed name), `.../approval-requests`,
+`.../secret-rejections` from a JSON file, and `.../events` by tailing a file
+of SSE blocks you append to (strip an `/api` prefix: the stream is read at
+`/api/projects/<p>/events`, the generated client at `/projects/...`).
+
+- **The desktop:** `dbus-daemon --session --address=unix:path=/tmp/vbus.sock
+  --fork --print-pid`, then a 20-line godbus program that exports
+  `Notify(s u s s s as a{sv} i)` on `/org/freedesktop/Notifications`, owns
+  the name and prints each call: that is the notification as sent. Kill it
+  to see the bell fallback. Kill the daemon by its pid afterwards.
+- **Run it isolated:** `XDG_CONFIG_HOME`/`XDG_STATE_HOME` of your own, or it
+  follows every server in your `servers.json` and takes your real
+  `notify.lock`. `--server http://127.0.0.1:<port> --project <p> notify`.
+- **The bell** is not in a `tmux capture-pane`: send stderr to a file and
+  count `\a`. For the console, run it under `script -q -f -c '...' FILE`
+  and count `\a` bytes; a ring is a lone BEL between frames, not an OSC
+  terminator. The console rings nothing until its first listing, inbox and
+  refusals reads land, and polls every few seconds: wait ~10s per step.
 
 # Verifying the runc wrapper (runcca, the agent's `runc` personality)
 
@@ -988,6 +1018,20 @@ shell's command line matches the pattern. Wait on the watcher's outputs
   '.runtime | {state, provisionProgressAt, provisionProgress}'` every 2s.
 - **What the user sees:** `run` without `-d` in tmux opens directly on the
   create progress and then the workspace, including on a fresh project.
+- **The pool's own pull never reaches a forge here.** The pool agent runs
+  git with `gitbackend.BaseEnv` (PATH and git's own settings, no
+  `HTTPS_PROXY`), and a dev box reaches the internet only through its proxy,
+  so every pool pull or refresh answers `unreachable` and the client fetches
+  instead, a public GitHub remote included. To drive the pool path, set the
+  one cache's own proxy and unset it after:
+  `docker exec discobox-vm-pool_<id> git --git-dir=/var/lib/discobox/projects/<proj>/pools/<id>/git-cache/<hash>.git config http.proxy http://172.17.0.1:17008`
+  (the proxy is the pool agent's `HTTPS_PROXY`, in `/proc/<pid>/environ`; the
+  cache with `refs/cache/heads/*` of that remote is the one).
+- **A refresh (`discobox push` of a remote source, ADR 26-11-24-142):** move
+  the origin (commit, add a branch, `branch -D` one), push, then
+  `d exec <box> -- git -C /workspace/<repo> fetch discobox '+refs/remotes/origin/*:refs/remotes/origin/*'`.
+  To see the pool move refs with no forge change, edit the box's namespace in
+  the cache (`refs/namespaces/<sbx>-primary/refs/remotes/origin/*`) first.
 - **A clone cut short:** stop the origin by exact name (`pgrep -x`); a
   `pkill -f` naming it matches your own tool shell. The clone's error is in
   the box's `journalctl -u discobox-sandbox-agent` (`materialize source`).
@@ -1323,6 +1367,29 @@ kept; archive the test box when finished. This is a real shutdown, without a
 stubbed PowerOff callback. Its 30-second local evaluation cadence can make
 power-off later than the 15-second grace or two-minute ceiling.
 
+## Without a box (an archil box: no containers)
+
+The idle policy and the credentials relay run outside a sandbox. In a scratch
+copy of the working tree (never the checkout), a `sandbox-agent/cmd/<probe>`
+main can serve a fake pool over mTLS on a unix socket (the certificate setup of
+`TestRelayDialsUnixURLWithMTLS`), put `credentials.New(bridge.json, waits)`
+behind `credentials.Serve` on a loopback port, and build `autostop.New` with
+those `Waits`, a 3s `IdleTimeout` and temp dirs, printing `Evaluate` each
+second. Drive it with the real client: `DISCOBOX_CREDENTIALS_URL=http://127.0.0.1:<port>
+discobox-access request ... --wait`, built with `CGO_ENABLED=0 go build
+./access/cmd/discobox-access`. Start the client a few seconds after the probe,
+or it races the listener (`connection refused`).
+
+The CLI's rendering of a power-down: a stub API (`python3 -I`) answering
+`GET /projects/default/sandboxes` with `{"sandboxes":[…]}` and `/healthz`;
+`./build/discobox --server http://127.0.0.1:<port> ls`. Each sandbox needs the
+schema's required `id`, `projectId`, `createdByUserId`, `displayName`,
+`config.name`, `createdAt`, `updatedAt` and `runtime`, whose own required
+fields are `desiredState` (`present`), `state` (`ready`), `generation` and
+`observedGeneration`. The power-down is `runtime.powerDown` (`{"reason":
+"blocked","at":…}`), and the CLI says it only beside a `displayState` of
+`stopping`, `stopped` or `suspended`; set `runtimeState` to match.
+
 # Verifying the files API (`sandbox-agent/files`, `.../files/*`)
 
 Drive it through the dev loop's server with curl, as the default user
@@ -1443,42 +1510,23 @@ mediator, and the result comes back from `registry.discobox.internal` (ADR
 
 # Verifying a pool reached over a control-plane channel (ADR 26-10-30-875)
 
-An `exec` provider with no `controlPlaneUrl` on this host's own Docker makes a
-real channel pool without boxd: the server must open the channel to the
-agent's published port, or the pool never registers.
+The only provider that makes a channel pool is `vm` on a remote driver (boxd)
+with no `controlPlaneUrl`: see
+[Verifying a machine pool](#verifying-a-machine-pool-machinesandboxruntime-a-disco-vm-drivers-provider-type)
+for making one, which needs a boxd key. Without one, the channel is driven
+end to end in tests: `server/providers/poolruntime/channel_test.go` and
+`channel_redial_test.go` (the server's side, a dropped channel's redial
+grace included), `pool-agent/cpchannel/cpchannel_test.go` (the agent's) and
+`server/providers/discovm/pooledge_test.go`. Name a change to it that only
+these exercise as unverified at runtime.
 
-- Run the isolated server above with `DISCOBOX_ENV_FILE=<checkout>/.env` (the
-  dev bundles are local images only that env resolves), its own data dirs and
-  listeners in the environment, which win over the file.
-- The driver script: `ensure-vm`/`inspect-vm` print
-  `{"id":"local","status":"running","address":"127.0.0.1"}`,
-  `docker-endpoint` prints `unix:///var/run/docker.sock`, `harness-endpoint`
-  prints `http://127.0.0.1:<port>`, and the provider is
-  `admin provider create --type exec --config '{"command":["<script>"],"agentPort":<port>}'`.
-  It must also answer `pool-outbound` (stdout `{"runtime": <$DISCOBOX_VM_OUTBOUND>,
-  "appliedRevision": "<any stable string>", "restartRequired": false}`), or the
-  pool fails `exec backend must implement pool-outbound boot delivery`.
-- A hop cutting the pool (an edge restart, #1218): have `harness-endpoint`
-  print a port of a ~60-line Go TCP relay to `agentPort` that, on SIGUSR1,
-  closes its listener and every connection and refuses for a set time. Then
-  create an exec (`curl --unix-socket` POST `.../execs`), cut, and send the
-  attach as a raw upgrade (`curl --http1.1 -H 'Connection: Upgrade' -H
-  'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: …'`)
-  0.5s later; the CLI's `exec` creates and attaches in one go, so it cannot
-  land the attach alone in the gap. A channel gets the redial grace
-  (`channelRedialGrace`: a redial every second for 30s after it drops) only
-  once it has been open a minute, so wait that long before cutting
-  it. Build `main`'s server from `git archive HEAD` in the scratchpad for
-  the before.
-- Evidence: the server logs `pool control-plane channel open`, and the
-  pool's own box — its container `discobox-vm-<poolId>` on this host's
-  Docker, not a sandbox — shows the rest under `docker exec`: the agent's
-  `journalctl -u discobox-pool-agent` logs `waiting for the control plane to
-  open its channel` then `control-plane channel open`, and
-  `/etc/discobox/pool-agent/bootstrap.json` has `controlPlaneChannel: true`
-  and the socket URL. `docker exec <it> curl --unix-socket
-  /run/discobox/control-plane.sock http://cp/projects` is a 401 (`...reaches
-  only that pool's routes`), `/healthz` a 200.
+- Evidence on a real channel pool: the server logs `pool control-plane
+  channel open`; the agent's `journalctl -u discobox-pool-agent` logs
+  `waiting for the control plane to open its channel` then `control-plane
+  channel open`, and `/etc/discobox/pool-agent/bootstrap.json` has
+  `controlPlaneChannel: true` and the socket URL. `curl --unix-socket
+  /run/discobox/control-plane.sock http://cp/projects` on the pool machine is
+  a 401 (`...reaches only that pool's routes`), `/healthz` a 200.
 - Restart the server: the agent logs `control-plane channel closed`, then
   `open` again within seconds, the same pid.
 
@@ -1749,8 +1797,8 @@ says `standby`, `active` or `draining`.
   `http://127.0.0.1:8080` (no `/api` prefix), then `admin pool rm` and
   `admin provider rm`.
 - A non-TTY `exec` whose stream is cut while a newer agent already answers
-  exits 0 with its output cut short (#1831): judge a cut stream by its
-  output, not its exit code.
+  exits 1 with `the stream ended without an exit status`, saying whether the
+  exec is still running (before #1831 it exited 0 with its output cut short).
 
 # Verifying an upgrade from a release (server first, pool agents after)
 

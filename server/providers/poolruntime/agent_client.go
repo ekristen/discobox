@@ -21,6 +21,7 @@ import (
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/auditid"
+	"github.com/discobox-ai/discobox/pkg/callbudget"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -28,6 +29,7 @@ import (
 	poolapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/proxy/gateway"
+	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -63,6 +65,16 @@ type poolAgentClient struct {
 	// knownPoolsAgeMs (model.Pool.PoolSyncListAge, #1643): any other is sent
 	// the bare set, which is all its decoder accepts.
 	takesListAge bool
+	// takesSecretMetadata is whether it declared it takes each secret-bound
+	// variable's recorded scopes and plan (model.Pool.SecretMetadata, ADR
+	// 26-12-03-730): any other is sent none, since its decoder refuses a
+	// field it does not know.
+	takesSecretMetadata bool
+	// takesWakeAt is whether it declared it takes a scheduled wake's start
+	// with the wake's time (model.Pool.WakeStarts, ADR 26-12-05-903 §1): any
+	// other is sent the start without it, since its decoder refuses a field
+	// it does not know.
+	takesWakeAt bool
 }
 
 // routeBlocks is which of a route's place blocks a pool's agent declared it
@@ -86,7 +98,7 @@ func routeBlocksOf(pool *model.Pool) routeBlocks {
 // newPoolAgentClient is a client of one pool's agent over lease, speaking
 // what that agent last declared it takes.
 func newPoolAgentClient(pool *model.Pool, issuer poolAgentTokenIssuer, lease *transport.HTTPClientLease) *poolAgentClient {
-	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: routeBlocksOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge}
+	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: routeBlocksOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge, takesSecretMetadata: pool.SecretMetadata, takesWakeAt: pool.WakeStarts}
 }
 
 type poolAgentTokenIssuer interface {
@@ -100,7 +112,7 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 		return nil, state, err
 	}
 	defer release()
-	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch)
+	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch, p.takesSecretMetadata)
 	if opts.ResolvedHarnessConfig != nil {
 		resolved := request.ResolvedHarnessConfig.Value
 		// A box captures with save-back and never signs in from it, so the
@@ -464,6 +476,60 @@ func (p *poolAgentClient) OpenHTTPAuditArtifact(ctx context.Context, projectID, 
 	}, nil
 }
 
+// OpenPprof fetches one profile from the pool agent's relay, signed with the
+// scope nothing else carries (ADR 26-11-24-418 §3).
+func (p *poolAgentClient) OpenPprof(ctx context.Context, projectID, process, profile string, seconds int) (*sandbox.PoolProfile, error) {
+	lease, err := p.treeLease(sandbox.SandboxRef{ProjectID: projectID}, poolagentauth.ScopePoolPprof)
+	if err != nil {
+		return nil, err
+	}
+	path := fmt.Sprintf("/api/project/%s/pool/%s/pprof/%s/%s",
+		url.PathEscape(projectID), url.PathEscape(p.poolID), url.PathEscape(process), url.PathEscape(profile))
+	if seconds > 0 {
+		path += "?" + url.Values{"seconds": []string{strconv.Itoa(seconds)}}.Encode()
+	}
+	resp, err := p.agentRequest(ctx, http.MethodGet, path, lease, nil)
+	if err != nil {
+		lease.Release()
+		return nil, poolAgentTransportError("profile", p.poolID, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		lease.Release()
+		return nil, pprofStatusError(resp)
+	}
+	// Released with the body, which is read over the lease's transport.
+	return &sandbox.PoolProfile{
+		Body:        &leasedReader{ReadCloser: resp.Body, lease: lease},
+		ContentType: resp.Header.Get("Content-Type"),
+	}, nil
+}
+
+// pprofStatusError is the relay's refusal, or the profiled process's, as the
+// status it answered and what it said. A text/plain 404 is the router's, from
+// an agent too old to have the relay; the relay's own refusals are
+// problem+json.
+func pprofStatusError(resp *http.Response) error {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxUnexpectedBody))
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if resp.StatusCode == http.StatusNotFound && mediaType != "application/problem+json" {
+		return fmt.Errorf("%w: the pool agent has no profiling relay", sandbox.ErrPoolAgentUnsupported)
+	}
+	message := strings.TrimSpace(string(body))
+	if mediaType == "application/problem+json" {
+		var problem struct {
+			Detail string `json:"detail"`
+		}
+		if json.Unmarshal(body, &problem) == nil && strings.TrimSpace(problem.Detail) != "" {
+			message = strings.TrimSpace(problem.Detail)
+		}
+	}
+	if message == "" {
+		message = http.StatusText(resp.StatusCode)
+	}
+	return apperrors.NewStatusError(resp.StatusCode, message)
+}
+
 // auditArtifactStatusError separates the two 404s this route can answer.
 //
 // The agent writes its own refusals as problem+json, as the API says every
@@ -488,6 +554,23 @@ func (p *poolAgentClient) Update(ctx context.Context, ref sandbox.SandboxRef, st
 		return nil, state, err
 	}
 	defer release()
+	req := p.updateRequest(opts)
+	poolSandbox, err := client.PoolUpdateSandbox(ctx, req, poolclient.PoolUpdateSandboxParams{ProjectId: ref.ProjectID, PoolId: p.poolID, SandboxId: ref.SandboxID})
+	if err != nil {
+		return nil, state, mapPoolClientError(err)
+	}
+	runtimeSandbox := sandboxFromPool(poolSandbox, p.poolID)
+	state, err = json.Marshal(runtimeSandbox)
+	if err != nil {
+		return nil, state, err
+	}
+	return runtimeSandbox, state, nil
+}
+
+// updateRequest is opts as this pool's agent takes them: a field it has not
+// declared is left out, since its decoder refuses the whole request over one
+// it does not know.
+func (p *poolAgentClient) updateRequest(opts sandbox.UpdateOptions) *poolapimodel.PoolSandboxUpdateRequest {
 	req := &poolapimodel.PoolSandboxUpdateRequest{}
 	if opts.ReserveHarnessChange != "" {
 		req.ReserveHarnessChange = poolclient.NewOptString(opts.ReserveHarnessChange)
@@ -527,17 +610,13 @@ func (p *poolAgentClient) Update(ctx context.Context, ref sandbox.SandboxRef, st
 	}
 	if opts.SecretEnv != nil {
 		req.SecretEnv = poolclient.NewOptNilPoolSandboxUpdateRequestSecretEnv(poolclient.PoolSandboxUpdateRequestSecretEnv(opts.SecretEnv))
+		// Sent with it, empty rather than left out, to a pool that takes it:
+		// a pool keeps what it was last sent of a field left out.
+		if p.takesSecretMetadata {
+			req.SecretMetadata = poolclient.NewOptNilPoolSandboxUpdateRequestSecretMetadata(poolclient.PoolSandboxUpdateRequestSecretMetadata(poolSecretMetadata(opts.SecretMetadata)))
+		}
 	}
-	poolSandbox, err := client.PoolUpdateSandbox(ctx, req, poolclient.PoolUpdateSandboxParams{ProjectId: ref.ProjectID, PoolId: p.poolID, SandboxId: ref.SandboxID})
-	if err != nil {
-		return nil, state, mapPoolClientError(err)
-	}
-	runtimeSandbox := sandboxFromPool(poolSandbox, p.poolID)
-	state, err = json.Marshal(runtimeSandbox)
-	if err != nil {
-		return nil, state, err
-	}
-	return runtimeSandbox, state, nil
+	return req
 }
 
 // Start, Stop, and Restart deliver an instruction and return only the sealed
@@ -552,6 +631,9 @@ func (p *poolAgentClient) Start(ctx context.Context, ref sandbox.SandboxRef, sta
 		}
 		request := &poolapimodel.PoolSandboxOperationRequest{}
 		request.StartEpoch.SetTo(*ref.StartEpoch)
+		if ref.WakeAt != nil && p.takesWakeAt {
+			request.WakeAt.SetTo(ref.WakeAt.UTC())
+		}
 		_, err := client.PoolStartAdmittedSandbox(ctx, request, poolclient.PoolStartAdmittedSandboxParams{ProjectId: ref.ProjectID, PoolId: p.poolID, SandboxId: ref.SandboxID})
 		var unexpected *unexpectedPoolAgentResponse
 		if errors.As(err, &unexpected) && unexpected.StatusCode == http.StatusNotFound {
@@ -769,11 +851,11 @@ func requiresSandboxAgentToken(scopes []string) bool {
 		case harnesscapture.ScopeRead, harnesscapture.ScopeCapture, harnesscapture.ScopeWrite,
 			poolagentauth.ScopeTerminalRead, poolagentauth.ScopeTerminalWrite, poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite,
 			poolagentauth.ScopeFilesRead, poolagentauth.ScopeFilesWrite,
-			poolagentauth.ScopeTCPConnect, poolagentauth.ScopeUDPConnect,
+			poolagentauth.ScopeTCPConnect, poolagentauth.ScopeUDPConnect, poolagentauth.ScopeUnixConnect,
 			// The worktree's Git route is served by the sandbox agent, which
 			// checks these itself (ADR 0126 §4).
 			poolagentauth.ScopeSandboxRead, poolagentauth.ScopeSandboxWrite,
-			"terminal:*", "exec:*", "files:*", "tcp:*", "udp:*", "sandbox:*", "*":
+			"terminal:*", "exec:*", "files:*", "tcp:*", "udp:*", "unix:*", "sandbox:*", "*":
 			return true
 		}
 	}
@@ -861,6 +943,8 @@ type contractClient struct {
 const maxUnexpectedBody = 512
 
 func (c contractClient) Do(req *http.Request) (*http.Response, error) {
+	// A call the provider bounded tells the agent how long it will wait.
+	callbudget.Set(req)
 	resp, err := c.client.Do(req)
 	if err != nil || resp.StatusCode < http.StatusBadRequest {
 		return resp, err
@@ -976,7 +1060,7 @@ func poolHarnessVolumes(volumes []harness.Volume) []poolapimodel.HarnessVolume {
 	return out
 }
 
-func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, holdsGrants, holdsGenerations bool, takes routeBlocks, takesDefaultBranch bool) *poolapimodel.PoolSandboxCreateRequest {
+func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, holdsGrants, holdsGenerations bool, takes routeBlocks, takesDefaultBranch, takesSecretMetadata bool) *poolapimodel.PoolSandboxCreateRequest {
 	out := &poolapimodel.PoolSandboxCreateRequest{SandboxId: sandboxID, PullSources: poolclient.NewOptBool(opts.PullSources)}
 	if opts.HarnessChangeID != "" {
 		out.HarnessChangeId = poolclient.NewOptString(opts.HarnessChangeID)
@@ -1030,6 +1114,9 @@ func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, 
 	}
 	if len(opts.SecretEnv) > 0 {
 		out.SecretEnv = poolclient.NewOptNilPoolSandboxCreateRequestSecretEnv(poolclient.PoolSandboxCreateRequestSecretEnv(opts.SecretEnv))
+	}
+	if takesSecretMetadata && len(opts.SecretMetadata) > 0 {
+		out.SecretMetadata = poolclient.NewOptNilPoolSandboxCreateRequestSecretMetadata(poolclient.PoolSandboxCreateRequestSecretMetadata(poolSecretMetadata(opts.SecretMetadata)))
 	}
 	if opts.Name != "" {
 		config.Name = poolclient.NewOptString(opts.Name)
@@ -1328,6 +1415,9 @@ func mapPoolClientError(err error) error {
 	}
 	var statusErr *poolclient.ErrorModelStatusCode
 	if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusServiceUnavailable {
+		if poolErrorType(statusErr) == poolapimodel.ErrorTypeCallBudgetSpent {
+			return fmt.Errorf("%w: %w", sandbox.ErrPoolNotReachable, errAgentBudgetSpent)
+		}
 		return fmt.Errorf("%w: %s", sandbox.ErrPoolNotReachable, poolClientErrorMessage(statusErr))
 	}
 	if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
@@ -1422,6 +1512,20 @@ func (s workerSecuritySource) PoolBearerAuth(ctx context.Context, _ poolclient.O
 		return poolclient.PoolBearerAuth{}, err
 	}
 	return poolclient.PoolBearerAuth{Token: strings.TrimSpace(token)}, nil
+}
+
+// poolSecretMetadata states each secret-bound variable's recorded scopes and
+// plan (ADR 26-12-03-730).
+func poolSecretMetadata(in map[string]sandboxconfig.SecretMetadata) map[string]poolclient.SecretMetadata {
+	out := make(map[string]poolclient.SecretMetadata, len(in))
+	for name, metadata := range in {
+		entry := poolclient.SecretMetadata{Scopes: metadata.Scopes}
+		if metadata.SubscriptionType != "" {
+			entry.SubscriptionType = poolclient.NewOptString(metadata.SubscriptionType)
+		}
+		out[name] = entry
+	}
+	return out
 }
 
 // poolRawSecrets states each raw binding's delivery, by its sentinel.
@@ -1609,4 +1713,28 @@ func (p *poolAgentClient) PullSource(ctx context.Context, ref sandbox.SandboxRef
 		return sourcecache.Delivery{}, mapPoolClientError(err)
 	}
 	return sourcecache.Delivery{Status: result.Status, Protocol: result.Protocol.Or(""), Host: result.Host.Or(""), Path: result.Path.Or("")}, nil
+}
+
+func (p *poolAgentClient) RefreshSource(ctx context.Context, ref sandbox.SandboxRef, request sourcecache.RefreshRequest) (sourcecache.Refresh, error) {
+	client, release, err := p.poolClient(ref, poolagentauth.ScopeSandboxWrite)
+	if err != nil {
+		return sourcecache.Refresh{}, err
+	}
+	defer release()
+	body := &poolapimodel.PoolSourceRefreshRequest{Key: request.Key, Remote: request.Remote}
+	if request.Branch != "" {
+		body.Branch = poolclient.NewOptString(request.Branch)
+	}
+	if c := request.Credential; c != nil {
+		body.Credential = poolclient.NewOptGitCredential(poolapimodel.GitCredential{Username: c.Username, Password: c.Password})
+	}
+	result, err := client.PoolRefreshSandboxSource(ctx, body, poolclient.PoolRefreshSandboxSourceParams{ProjectId: ref.ProjectID, PoolId: p.poolID, SandboxId: ref.SandboxID, Slug: request.Slug})
+	if err != nil {
+		return sourcecache.Refresh{}, mapPoolClientError(err)
+	}
+	out := sourcecache.Refresh{Delivery: sourcecache.Delivery{Status: result.Status, Protocol: result.Protocol.Or(""), Host: result.Host.Or(""), Path: result.Path.Or("")}}
+	for _, update := range result.Updates {
+		out.Updates = append(out.Updates, sourcecache.RefUpdate{Ref: update.Ref, Old: update.Old.Or(""), New: update.New.Or("")})
+	}
+	return out, nil
 }

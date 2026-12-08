@@ -474,6 +474,21 @@ func TestWriteBoundEscapesTheDiscoboxName(t *testing.T) {
 	}
 }
 
+// A value handed over in its variable reaches only a process started after
+// it, so binding it to a discobox says that a running one, its harness
+// included, reads it from the file env names in VAR_FILE (ADR 26-12-01-794).
+func TestWriteBoundSaysARunningHarnessReadsARawValueFromItsFile(t *testing.T) {
+	binding := &apimodel.SecretBinding{SecretName: apiclientgen.NewOptString("archil"), Use: true, EnvVar: apiclientgen.NewOptString("ARCHIL_API_KEY"), Raw: apiclientgen.NewOptSecretBindingRaw(apiclientgen.SecretBindingRawEnv)}
+	var out bytes.Buffer
+	if err := writeBound(&out, binding, &apimodel.Secret{Name: "archil"}, bindingTarget{kind: apiclientgen.CreateSecretBindingBodyTargetKindSandbox, said: "box"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	want := `Every process started in box from now on has it in ARCHIL_API_KEY. One already running, a harness included, does not; it reads the value from the file eval "$(discobox-access env)" names in ARCHIL_API_KEY_FILE.`
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("output = %q, want %q", out.String(), want)
+	}
+}
+
 // --use-as says how an approved use part is granted (ADR 26-11-03-329 §4):
 // sent only when given, so left out the server grants it as the request
 // asked; refused on a use part denied or a request with none.
@@ -598,6 +613,34 @@ func TestBoundListsAdditionsAfterWhatTheyStackOn(t *testing.T) {
 	}
 	if !strings.Contains(text, "addition sbd_npm does not apply: GH_TOKEN is delivered by a binding of another secret") {
 		t.Fatalf("listing:\n%s\nwant why the addition does not apply", text)
+	}
+}
+
+// A plain binding that does not apply, one stored in a variable the discobox
+// runs on (#1545), is marked and its reason given as a binding's; one that
+// delegates as well is marked as delegating still.
+func TestBoundListsAPlainBindingThatDoesNotApply(t *testing.T) {
+	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
+	bound := []apimodel.BoundSecret{{BindingId: "sbd_path", SecretId: "sec_1", SecretName: apiclientgen.NewOptString("github"), From: apiclientgen.BoundSecretFromSandbox, FromId: "sbx-1", Use: true,
+		EnvVar: apiclientgen.NewOptString("PATH"), NotApplied: apiclientgen.NewOptString("PATH is a variable the discobox runs on, so no credential is delivered in it")}}
+	var out bytes.Buffer
+	if err := writeBoundSecrets(&out, bound, map[string]string{"sbx-1": "box"}, now); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "PATH (not applied)") || !strings.Contains(text, "binding sbd_path does not apply: PATH is a variable the discobox runs on") {
+		t.Fatalf("listing:\n%s\nwant the binding marked not applied, with why", text)
+	}
+
+	// One that delegates too says only its use is not applied.
+	bound[0].Delegate = true
+	out.Reset()
+	if err := writeBoundSecrets(&out, bound, map[string]string{"sbx-1": "box"}, now); err != nil {
+		t.Fatal(err)
+	}
+	text = out.String()
+	if !strings.Contains(text, "PATH (+ delegate) (use not applied)") || !strings.Contains(text, "binding sbd_path delivers nothing here: PATH is a variable the discobox runs on, so no credential is delivered in it; what it delegates still applies") {
+		t.Fatalf("listing:\n%s\nwant the use alone marked not applied, its delegation standing", text)
 	}
 }
 

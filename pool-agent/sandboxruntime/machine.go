@@ -140,6 +140,9 @@ type MachineSandboxRuntime struct {
 	// resumeFailed is when the state poll's last resume of each sandbox
 	// failed, which holds its next off for resumeRetryInterval.
 	resumeFailed sync.Map // sandbox ID → time.Time
+	// abandoned holds each machine's driver call whose caller stopped
+	// waiting for it, until the call returns (machinedriver.go).
+	abandoned sync.Map // machine name → *abandonedCall
 }
 
 var _ Runtime = (*MachineSandboxRuntime)(nil)
@@ -440,20 +443,48 @@ func (r *MachineSandboxRuntime) GetSandbox(ctx context.Context, sandboxID string
 // ListSandboxes is every sandbox of this pool with a machine, archived ones
 // aside. A machine of the pool's disco-vm pool that no sandbox's record names is
 // an orphan, which the volume reaper removes (WatchSandboxVolumes).
+//
+// A machine whose state cannot be read fails the list rather than leaving it
+// out: what reads the list takes absence as no machine.
 func (r *MachineSandboxRuntime) ListSandboxes(ctx context.Context) ([]*Sandbox, error) {
-	ids, err := r.StoredSandboxIDs(ctx)
+	sandboxes, unread, err := r.readSandboxes(ctx, true)
 	if err != nil {
 		return nil, err
 	}
+	if len(unread) > 0 {
+		return nil, unread[0].err
+	}
+	return sandboxes, nil
+}
+
+// unreadSandbox is a sandbox the pool holds, with a record and a machine,
+// whose state could not be read, and why.
+type unreadSandbox struct {
+	sandboxID string
+	err       error
+}
+
+// readSandboxes is ListSandboxes with the sandboxes it holds and could not
+// read set apart rather than failing it, for the state channel, which says
+// so (ADR 26-12-05-569 §3). It fails only when the pool cannot be listed at
+// all. firstUnread stops at the first sandbox it cannot read, for a caller
+// that fails on one anyway: each read of a wedged machine can wait on its
+// driver, so reading on would make that caller wait on every one.
+func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, firstUnread bool) ([]*Sandbox, []unreadSandbox, error) {
+	ids, err := r.StoredSandboxIDs(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	instances, err := r.engine.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	byName := make(map[string]machine.Instance, len(instances))
 	for _, inst := range instances {
 		byName[inst.Name] = inst
 	}
 	out := make([]*Sandbox, 0, len(ids))
+	var unread []unreadSandbox
 	for _, sandboxID := range ids {
 		if r.isArchived(sandboxID) {
 			continue
@@ -468,20 +499,26 @@ func (r *MachineSandboxRuntime) ListSandboxes(ctx context.Context) ([]*Sandbox, 
 		}
 		record, ok, err := r.readMachineRecord(sandboxID)
 		if err != nil {
-			return nil, err
+			unread = append(unread, unreadSandbox{sandboxID: sandboxID, err: err})
+			if firstUnread {
+				return nil, unread, nil
+			}
+			continue
 		}
 		if !ok {
 			continue
 		}
-		// A machine whose state cannot be read fails the list rather than
-		// leaving it out: what reads the list takes absence as no machine.
 		sb, err := r.sandbox(ctx, sandboxID, inst, record)
 		if err != nil {
-			return nil, err
+			unread = append(unread, unreadSandbox{sandboxID: sandboxID, err: err})
+			if firstUnread {
+				return nil, unread, nil
+			}
+			continue
 		}
 		out = append(out, sb)
 	}
-	return out, nil
+	return out, unread, nil
 }
 
 // CreateSandbox makes the sandbox's machine, or makes it again: a spec that
@@ -509,7 +546,7 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 	if !delivery(req).PlacesAgent() {
 		return nil, fmt.Errorf("sandbox %s: %w", sandboxID, ErrUndelivered)
 	}
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "create")
 	if err != nil {
 		return nil, err
 	}
@@ -583,7 +620,6 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 // project layer settling read.
 func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sandbox, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, bool, error) {
 	sandboxID := existing.SandboxID
-	r.publishSandboxPhase(ctx, sandboxID, PhaseMaterializingSource)
 	rebuild, err := r.settleSources(ctx, existing, req)
 	if err != nil || rebuild {
 		return nil, false, err
@@ -601,19 +637,18 @@ func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sand
 		if err := r.stopLocked(ctx, sandboxID); err != nil {
 			return nil, false, err
 		}
-		if err := r.startLocked(ctx, sandboxID); err != nil {
+		if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
 			return nil, false, err
 		}
 	case createStarts(req) && existing.Status == StatusCreated:
 		// A create whose request was lost after its machine was made.
-		if err := r.startLocked(ctx, sandboxID); err != nil {
+		if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
 			return nil, false, err
 		}
 		sb, err := r.GetSandbox(ctx, sandboxID)
 		if err != nil {
 			return nil, false, err
 		}
-		r.publishSandboxPhase(ctx, sandboxID, PhaseMaterializingSource)
 		if rebuild, err := r.settleSources(ctx, sb, req); err != nil || rebuild {
 			return nil, false, err
 		}
@@ -759,11 +794,11 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 			sb, err := r.observedSandbox(ctx, sandboxID)
 			return sb, false, err
 		}
-		if err := r.startLocked(ctx, sandboxID); err != nil {
+		if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
 			return nil, false, err
 		}
 	} else {
-		if err := r.startLocked(ctx, sandboxID); err != nil {
+		if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
 			return nil, false, err
 		}
 		if madeBoot != nil {
@@ -777,7 +812,6 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 	if err != nil {
 		return nil, false, err
 	}
-	r.publishSandboxPhase(ctx, sandboxID, PhaseMaterializingSource)
 	rebuild, err := r.settleSources(ctx, sb, req)
 	if err != nil || rebuild {
 		return sb, rebuild, err
@@ -913,7 +947,7 @@ func (r *MachineSandboxRuntime) rebuildInPlace(ctx context.Context, sandboxID st
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
 		return err
 	}
-	return r.startLocked(ctx, sandboxID)
+	return r.startLocked(ctx, sandboxID, time.Time{})
 }
 
 // upgradeMachine gives the stopped machine the new root its record asks for
@@ -1129,6 +1163,9 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 			return machine.Instance{}, "", err
 		}
 		size = recorded
+	}
+	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
+		return machine.Instance{}, "", err
 	}
 	inst, err := r.instance(ctx, sandboxID)
 	if err == nil {
@@ -1823,7 +1860,7 @@ func (r *MachineSandboxRuntime) observedSandbox(ctx context.Context, sandboxID s
 // durable tree archiving keeps (ADR 0022 §6). What goes is the proxy
 // material, which the unarchiving create stages again.
 func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "archive")
 	if err != nil {
 		return err
 	}
@@ -1877,7 +1914,7 @@ func (r *MachineSandboxRuntime) reapSandbox(ctx context.Context, sandboxID strin
 }
 
 func (r *MachineSandboxRuntime) removeSandbox(ctx context.Context, sandboxID string, purge bool) (resultErr error) {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "removal")
 	if err != nil {
 		return err
 	}
@@ -1933,7 +1970,8 @@ func (r *MachineSandboxRuntime) removeMachine(ctx context.Context, sandboxID str
 
 // destroyMachine destroys the pool's machine named name, a sandbox's or a
 // snapshot's, and confirms its driver no longer has it. One already gone is
-// not an error.
+// not an error. The driver's removal is abandoned if ctx ends first, and waits
+// for one abandoned before it (driveDown, ADR 26-12-02-430 §2).
 func (r *MachineSandboxRuntime) destroyMachine(ctx context.Context, name string) error {
 	inst, err := r.engine.Driver.Instance(ctx, name)
 	if errors.Is(err, machine.ErrNotFound) {
@@ -1942,7 +1980,10 @@ func (r *MachineSandboxRuntime) destroyMachine(ctx context.Context, name string)
 	if err != nil {
 		return fmt.Errorf("look up machine %s: %w", name, err)
 	}
-	if err := r.engine.Remove(ctx, inst, true); err != nil {
+	err = r.driveDown(ctx, name, "removal", func(ctx context.Context) error {
+		return r.engine.Remove(ctx, inst, true)
+	})
+	if err != nil {
 		return fmt.Errorf("remove machine %s: %w", name, err)
 	}
 	if _, err := r.engine.Driver.Instance(ctx, name); !errors.Is(err, machine.ErrNotFound) {
@@ -2168,7 +2209,7 @@ const resumeRetryInterval = 5 * time.Minute
 // boots on as any start does. Under the power lock it starts only one still
 // paused: one stopped since the poll saw it stays stopped.
 func (r *MachineSandboxRuntime) resumePaused(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "resume")
 	if err != nil {
 		return err
 	}
@@ -2178,7 +2219,7 @@ func (r *MachineSandboxRuntime) resumePaused(ctx context.Context, sandboxID stri
 		return err
 	}
 	slog.InfoContext(ctx, "resuming a sandbox machine its provider paused", "sandboxId", sandboxID)
-	return r.startLocked(ctx, sandboxID)
+	return r.startLocked(ctx, sandboxID, time.Time{})
 }
 
 // machineStatePollInterval paces the state channel's look at the pool's
@@ -2188,8 +2229,10 @@ const machineStatePollInterval = 10 * time.Second
 
 // WatchSandboxStates runs the state channel until ctx ends: each poll
 // publishes what changed since the last, and every sandboxStateSyncInterval
-// a complete sync. A poll that cannot read every machine publishes nothing,
-// since a sync built without one would report it gone.
+// a complete sync. A machine whose state cannot be read is named unread in
+// a complete sync, never left out of it, which would report it gone, and a
+// delta says nothing of it (ADR 26-12-05-569 §3): the rest of the pool is
+// still reported. A poll that cannot list the pool at all publishes nothing.
 func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *slog.Logger, publish func(context.Context, SandboxStateBatch) error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -2204,7 +2247,7 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 	last := map[string]string{}
 	var synced time.Time
 	for {
-		sandboxes, err := r.ListSandboxes(ctx)
+		sandboxes, unread, err := r.readSandboxes(ctx, false)
 		if err != nil {
 			if ctx.Err() == nil {
 				logger.Warn("list sandbox machines for the state channel", "error", err)
@@ -2213,7 +2256,21 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 			now := time.Now()
 			complete := now.Sub(synced) >= sandboxStateSyncInterval
 			batch := SandboxStateBatch{Complete: complete, ReportedAt: now.UTC()}
-			seen := make(map[string]string, len(sandboxes))
+			seen := make(map[string]string, len(sandboxes)+len(unread))
+			// An unread sandbox keeps the state last published for it, so a
+			// delta neither reports it gone now nor restates it when it
+			// reads again unchanged.
+			for _, u := range unread {
+				if ctx.Err() == nil {
+					logger.Warn("read a sandbox machine for the state channel", "sandboxId", u.sandboxID, "error", u.err)
+				}
+				if state, ok := last[u.sandboxID]; ok {
+					seen[u.sandboxID] = state
+				}
+				if complete {
+					batch.Unread = append(batch.Unread, u.sandboxID)
+				}
+			}
 			var paused, settle []string
 			for _, sb := range sandboxes {
 				switch sb.Status {

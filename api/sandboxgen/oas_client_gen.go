@@ -109,9 +109,10 @@ type Invoker interface {
 	DiscardSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigCandidateRequest, params DiscardSandboxHarnessConfigChangesParams) (*HarnessConfigChanges, error)
 	// ExportSandboxFiles invokes export-sandbox-files operation.
 	//
-	// Streams regular files and directories under a files/ prefix, starting with the root directory
-	// metadata, and ending with a required SHA256SUMS manifest. Links are dereferenced within the
-	// selected source root. Ownership and special files are excluded.
+	// Streams directory contents under a files/ prefix with root metadata and a required closing
+	// SHA256SUMS manifest. With links enabled, the archive starts with DISCOBOX-COPY-LINKS, preserves
+	// symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
+	// linked tree.
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/files/archive
 	ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (ExportSandboxFilesOK, error)
@@ -193,9 +194,10 @@ type Invoker interface {
 	//
 	// Merges a restricted copy archive below the selected directory. Completed files remain after a
 	// failed batch. Each file publishes atomically. Requires the final SHA256SUMS manifest and complete
-	// body; rejects links, special entries, duplicate names and paths outside the root. Directory
-	// metadata is finalized after children. preserve applies ordinary permissions and access and
-	// modification times, never ownership or privileged bits.
+	// body. The DISCOBOX-COPY-LINKS profile preserves links without following them. Special filesystem
+	// members, duplicate names and paths outside the root are rejected. Directory metadata is finalized
+	// after children. preserve applies ordinary permissions and access and modification times, never
+	// ownership or privileged bits.
 	//
 	// PUT /api/projects/{projectId}/sandboxes/{sandboxId}/files/archive
 	ImportSandboxFiles(ctx context.Context, request ImportSandboxFilesReq, params ImportSandboxFilesParams) (*SandboxFileStat, error)
@@ -339,15 +341,17 @@ type Invoker interface {
 	// Tells the sandbox its pool has just thawed it from a suspend. Nothing booted, so the sandbox moves
 	// the wakes now due, and the notes kept for the next start, into ~/.discobox/wake/.done/ as a boot
 	// does, and the wake that brought it back is not returned again by its next power-down's
-	// confirmation. Only a token carrying the pool-only autostop scope may call it.
+	// confirmation. A wake is due by the sandbox's own clock, or by wakeAt when the body names the wake
+	// the thaw's start was made for, whichever is later, so a pool whose clock runs behind the control
+	// plane's still sets that wake aside. Only a token carrying the pool-only autostop scope may call it.
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/autostop/resumed
-	ResumeSandboxAutostop(ctx context.Context, params ResumeSandboxAutostopParams) (*SandboxAutostopResumption, error)
+	ResumeSandboxAutostop(ctx context.Context, request OptSandboxAutostopResumeRequest, params ResumeSandboxAutostopParams) (*SandboxAutostopResumption, error)
 	// SendSandboxExecInput invokes send-sandbox-exec-input operation.
 	//
 	// Writes text and named keys to the terminal, in order, the way typing into an attach does, and
 	// counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
-	// for an exec with no terminal or closed input.
+	// for an exec with no terminal or closed input, or whose program has exited.
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/input
 	SendSandboxExecInput(ctx context.Context, request *SandboxExecInputBody, params SendSandboxExecInputParams) (*SandboxExecInputResult, error)
@@ -416,12 +420,25 @@ type Invoker interface {
 	// WaitSandboxExec invokes wait-sandbox-exec operation.
 	//
 	// Blocks until one of the given conditions holds — a named harness hook event from this terminal,
-	// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. Every
-	// answer carries resumeAfter; a caller waiting longer asks again with it as until.after, so nothing
-	// recorded between two calls is missed.
+	// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. A
+	// terminal whose program has exited answers exit whatever the wait names, since nothing else can
+	// hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
+	// until.after, so nothing recorded between two calls is missed.
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/wait
 	WaitSandboxExec(ctx context.Context, request *SandboxExecWaitBody, params WaitSandboxExecParams) (*SandboxExecWaitResult, error)
+	// WokenSandboxAutostop invokes woken-sandbox-autostop operation.
+	//
+	// Tells the sandbox that the start which just booted it was made for the wake at wakeAt, as the
+	// control plane judged it due. The boot set aside only the wakes due by the sandbox's own clock;
+	// every wake still pending that is due by wakeAt is taken now, so a clock running behind the control
+	// plane's does not leave it to undo the next sleep. Taken before the primary terminal launched, the
+	// wakes go into ~/.discobox/wake/.done/ and the launch carries them in DISCOBOX_WAKE; taken after,
+	// they go into ~/.discobox/wake/.next/ as notes for the next start. Only a token carrying the
+	// pool-only autostop scope may call it.
+	//
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/autostop/woken
+	WokenSandboxAutostop(ctx context.Context, request *SandboxAutostopWakeRequest, params WokenSandboxAutostopParams) (*SandboxAutostopWaking, error)
 	// WriteSandboxFile invokes write-sandbox-file operation.
 	//
 	// Writes the request body to a file, replacing what is there. The content lands whole or not at all,
@@ -1713,9 +1730,10 @@ func (c *Client) sendDiscardSandboxHarnessConfigChanges(ctx context.Context, req
 
 // ExportSandboxFiles invokes export-sandbox-files operation.
 //
-// Streams regular files and directories under a files/ prefix, starting with the root directory
-// metadata, and ending with a required SHA256SUMS manifest. Links are dereferenced within the
-// selected source root. Ownership and special files are excluded.
+// Streams directory contents under a files/ prefix with root metadata and a required closing
+// SHA256SUMS manifest. With links enabled, the archive starts with DISCOBOX-COPY-LINKS, preserves
+// symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
+// linked tree.
 //
 // GET /api/projects/{projectId}/sandboxes/{sandboxId}/files/archive
 func (c *Client) ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (ExportSandboxFilesOK, error) {
@@ -1814,6 +1832,23 @@ func (c *Client) sendExportSandboxFiles(ctx context.Context, params ExportSandbo
 
 		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
 			return e.EncodeValue(conv.StringToString(params.Path))
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "links" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "links",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Links.Get(); ok {
+				return e.EncodeValue(conv.BoolToString(val))
+			}
+			return nil
 		}); err != nil {
 			return res, errors.Wrap(err, "encode query")
 		}
@@ -3116,9 +3151,10 @@ func (c *Client) sendGetSandboxSourceStates(ctx context.Context, params GetSandb
 //
 // Merges a restricted copy archive below the selected directory. Completed files remain after a
 // failed batch. Each file publishes atomically. Requires the final SHA256SUMS manifest and complete
-// body; rejects links, special entries, duplicate names and paths outside the root. Directory
-// metadata is finalized after children. preserve applies ordinary permissions and access and
-// modification times, never ownership or privileged bits.
+// body. The DISCOBOX-COPY-LINKS profile preserves links without following them. Special filesystem
+// members, duplicate names and paths outside the root are rejected. Directory metadata is finalized
+// after children. preserve applies ordinary permissions and access and modification times, never
+// ownership or privileged bits.
 //
 // PUT /api/projects/{projectId}/sandboxes/{sandboxId}/files/archive
 func (c *Client) ImportSandboxFiles(ctx context.Context, request ImportSandboxFilesReq, params ImportSandboxFilesParams) (*SandboxFileStat, error) {
@@ -5801,15 +5837,17 @@ func (c *Client) sendRestartSandboxService(ctx context.Context, params RestartSa
 // Tells the sandbox its pool has just thawed it from a suspend. Nothing booted, so the sandbox moves
 // the wakes now due, and the notes kept for the next start, into ~/.discobox/wake/.done/ as a boot
 // does, and the wake that brought it back is not returned again by its next power-down's
-// confirmation. Only a token carrying the pool-only autostop scope may call it.
+// confirmation. A wake is due by the sandbox's own clock, or by wakeAt when the body names the wake
+// the thaw's start was made for, whichever is later, so a pool whose clock runs behind the control
+// plane's still sets that wake aside. Only a token carrying the pool-only autostop scope may call it.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/autostop/resumed
-func (c *Client) ResumeSandboxAutostop(ctx context.Context, params ResumeSandboxAutostopParams) (*SandboxAutostopResumption, error) {
-	res, err := c.sendResumeSandboxAutostop(ctx, params)
+func (c *Client) ResumeSandboxAutostop(ctx context.Context, request OptSandboxAutostopResumeRequest, params ResumeSandboxAutostopParams) (*SandboxAutostopResumption, error) {
+	res, err := c.sendResumeSandboxAutostop(ctx, request, params)
 	return res, err
 }
 
-func (c *Client) sendResumeSandboxAutostop(ctx context.Context, params ResumeSandboxAutostopParams) (res *SandboxAutostopResumption, err error) {
+func (c *Client) sendResumeSandboxAutostop(ctx context.Context, request OptSandboxAutostopResumeRequest, params ResumeSandboxAutostopParams) (res *SandboxAutostopResumption, err error) {
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("resume-sandbox-autostop"),
 		semconv.HTTPRequestMethodKey.String("POST"),
@@ -5893,6 +5931,9 @@ func (c *Client) sendResumeSandboxAutostop(ctx context.Context, params ResumeSan
 	if err != nil {
 		return res, errors.Wrap(err, "create request")
 	}
+	if err := encodeResumeSandboxAutostopRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
 
 	stage = "SendRequest"
 	resp, err := c.cfg.Client.Do(r)
@@ -5915,7 +5956,7 @@ func (c *Client) sendResumeSandboxAutostop(ctx context.Context, params ResumeSan
 //
 // Writes text and named keys to the terminal, in order, the way typing into an attach does, and
 // counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
-// for an exec with no terminal or closed input.
+// for an exec with no terminal or closed input, or whose program has exited.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/input
 func (c *Client) SendSandboxExecInput(ctx context.Context, request *SandboxExecInputBody, params SendSandboxExecInputParams) (*SandboxExecInputResult, error) {
@@ -7081,9 +7122,10 @@ func (c *Client) sendWaitSandboxAgentStatus(ctx context.Context, params WaitSand
 // WaitSandboxExec invokes wait-sandbox-exec operation.
 //
 // Blocks until one of the given conditions holds — a named harness hook event from this terminal,
-// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. Every
-// answer carries resumeAfter; a caller waiting longer asks again with it as until.after, so nothing
-// recorded between two calls is missed.
+// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. A
+// terminal whose program has exited answers exit whatever the wait names, since nothing else can
+// hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
+// until.after, so nothing recorded between two calls is missed.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/wait
 func (c *Client) WaitSandboxExec(ctx context.Context, request *SandboxExecWaitBody, params WaitSandboxExecParams) (*SandboxExecWaitResult, error) {
@@ -7208,6 +7250,127 @@ func (c *Client) sendWaitSandboxExec(ctx context.Context, request *SandboxExecWa
 
 	stage = "DecodeResponse"
 	result, err := decodeWaitSandboxExecResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// WokenSandboxAutostop invokes woken-sandbox-autostop operation.
+//
+// Tells the sandbox that the start which just booted it was made for the wake at wakeAt, as the
+// control plane judged it due. The boot set aside only the wakes due by the sandbox's own clock;
+// every wake still pending that is due by wakeAt is taken now, so a clock running behind the control
+// plane's does not leave it to undo the next sleep. Taken before the primary terminal launched, the
+// wakes go into ~/.discobox/wake/.done/ and the launch carries them in DISCOBOX_WAKE; taken after,
+// they go into ~/.discobox/wake/.next/ as notes for the next start. Only a token carrying the
+// pool-only autostop scope may call it.
+//
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/autostop/woken
+func (c *Client) WokenSandboxAutostop(ctx context.Context, request *SandboxAutostopWakeRequest, params WokenSandboxAutostopParams) (*SandboxAutostopWaking, error) {
+	res, err := c.sendWokenSandboxAutostop(ctx, request, params)
+	return res, err
+}
+
+func (c *Client) sendWokenSandboxAutostop(ctx context.Context, request *SandboxAutostopWakeRequest, params WokenSandboxAutostopParams) (res *SandboxAutostopWaking, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("woken-sandbox-autostop"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/autostop/woken"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, WokenSandboxAutostopOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/autostop/woken"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeWokenSandboxAutostopRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeWokenSandboxAutostopResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

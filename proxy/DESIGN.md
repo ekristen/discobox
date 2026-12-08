@@ -13,6 +13,13 @@ configuration and certificate material contracts without depending on server
 internals. It has no logger of its own: the datapath, cache, audit writer, and
 retention sweep report through OpenTelemetry spans (`proxy.*`).
 
+The process that runs it, the pool's proxy unit, can also be profiled: on a
+pool with profiling on it serves Go's pprof profiles on its own loopback
+listener, which the pool agent relays
+([`pool-agent/DESIGN.md#runtime-observability`](../pool-agent/DESIGN.md#runtime-observability)).
+The proxy refuses that loopback as a sandbox's destination, as it does all of
+the pool's own loopback (`errOwnLoopback`).
+
 ## Architecture
 
 ```mermaid
@@ -97,6 +104,15 @@ header the file names. The TLS server name and the `Host` stay the edge's
 name, which the edge routes by, so a stale address still reaches the pool.
 The opening request is HTTP/1.1 alone. A renewed credential or a moved
 address is the next tunnel's, with no restart; an open tunnel is not cut.
+
+When the forwarder cannot reach the pool and the client's connection starts
+with an HTTP proxy request (`CONNECT`, or absolute form), it answers `502 Bad
+Gateway` with the reason, rather than a bare reset; a client that speaks
+anything else (SOCKS, TLS) is closed. A tunnel that sends the edge file's credential
+and receives a `401` on that opening request is refused by the edge. The
+bridge's edge transport identifies that response and the 502 carries
+`X-Discobox-Pool-Edge-Refused` (`bridge.EdgeRefusedHeader`, ADR 26-12-01-339
+§1). A 401 to a request that sent no credential is answered unmarked.
 
 A connection whose first request is an HTTP proxy request (`CONNECT`, or an
 absolute-form `http://` request) for an IP address in one of the sandbox's own
@@ -387,8 +403,15 @@ left and flushes the audit.
 
 ## Upgraded Streams
 
-HTTP 101 upgrades preserve the tunnel and record its authenticated client,
-protocol, byte counts, and capture file. Generic upgrades retain raw chunks in
+An HTTP/1.1 request can offer one or more application protocols, including
+on POST. The proxy relays only an HTTP/1.1 101 with `Connection: Upgrade`,
+one explicitly selected protocol the client offered, and a bidirectional
+upstream stream. It closes an invalid switch and records a blocked 502.
+Ordinary responses follow the HTTP path. Upgrade requests and their
+fallback responses bypass the cache. The client’s protocol offer stays fixed
+through credential substitution. Accepted upgrades record the authenticated
+client, protocol, byte counts, and capture file. The audit redacts handshake
+credential echoes from response headers and captured stream data. Generic upgrades retain raw chunks in
 `discobox-upgrade-stream-v1`. WebSocket upgrades instead capture complete sent
 and received messages in [`wsrecord`](../pkg/wsrecord/DESIGN.md)'s
 `discobox-websocket-messages-v1` format: text, binary, ping, pong and close,
@@ -401,7 +424,7 @@ through `internal/wsframe`, the proxy's one frame reader, which enforcement
 (below) uses too; what a frame that does not read means is each caller's. Negotiated RFC 7692
 `permessage-deflate` is decoded per direction, including context takeover.
 Application protocols remain opaque: messages are not paired into requests
-and responses. HTTP/2 and HTTP/3 WebSocket establishment are outside this path.
+and responses.
 
 The bounded asynchronous stream worker decodes before applying the client's
 redactor, so masked, compressed and fragmented values are redacted as whole
@@ -458,13 +481,11 @@ rewrites, audits or forwards it (`dropHopByHopHeaders`; RFC 9110 §7.6.1):
 `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`,
 `Transfer-Encoding` and `Upgrade` — `httputil.ReverseProxy`'s list. Two
 survive: `TE: trailers` when the client's `TE` asks for trailers, which gRPC
-needs, and a WebSocket handshake's `Connection: Upgrade` with its `Upgrade`,
-which [Upgraded Streams](#upgraded-streams) needs. WebSocket is the one upgrade
-`goproxy` forwards — it deletes `Connection` from any other — so another
-upgrade loses both rather than going out with a bare `Upgrade`. A client's
-`Connection: close` outlives its header in `req.Close`, so `roundTrip` sends a
-copy without it: it would otherwise close the upstream connection, or retire a
-pooled HTTP/2 one that other sandboxes' requests share.
+needs, and the normalized `Connection: Upgrade` and `Upgrade` fields of
+a valid HTTP/1.1 application upgrade. HTTP version negotiation, including
+h2c via Upgrade, is excluded. A client's `Connection: close` outlives its
+header in `req.Close`, so `roundTrip` clears it on the outbound copy to keep
+the upstream connection eligible for reuse.
 
 HTTP/2 is why this is not cosmetic. An HTTP/1.1 request can go out over
 HTTP/2 (below), where `TE` may only be `trailers` (RFC 9113 §8.2.2) and any
@@ -513,8 +534,10 @@ kept on the request, and full-duplex bodies — nothing on the request path may
 read a streamed body ahead of sending it (see the retry under
 [Sentinel Secret Swapping](#sentinel-secret-swapping)).
 
-Upgraded streams stay HTTP/1.1: WebSocket clients offer only `http/1.1` over
-ALPN, and RFC 8441 extended CONNECT is not served.
+Application upgrades use HTTP/1.1 on both legs. The upstream uses an
+HTTP/1.1-only clone of the selected transport, preserving destination dialing,
+upstream proxy settings, and certificate verification, including pins. HTTP/2
+and HTTP/3 establishment and extended CONNECT use separate protocol mechanisms.
 
 ## Sentinel Secret Swapping
 
@@ -771,11 +794,11 @@ Key properties:
   as a gateway's IDENTIFY at `/d/token` in messages with `op` 2:
   - The resolver says whether some open WebSocket route of the client's live
     grants covers an upgrade (`Resolver.InspectsMessages`, on method, host
-    and path alone). Only a valid HTTP/1.1, version-13 handshake it covers is
-    inspected; its `Sec-WebSocket-Extensions` offer is removed, and a 101
-    that negotiates an extension anyway, or another protocol, is answered
-    502 and recorded blocked. Every other connection is copied byte for byte
-    and has no message swapped.
+    and path alone). The proxy removes the extension offer and requires an
+    inspectable version-13 WebSocket handshake before relaying the switch.
+    An opaque protocol or a WebSocket handshake that cannot be inspected
+    receives a 502 and is recorded as blocked. Streams outside applicable
+    inspection routes are copied byte for byte.
   - On an inspected connection the client's frames are parsed by the
     enforcing side itself (through `internal/wsframe`), never by the
     fail-open audit capture: masked,
@@ -882,11 +905,14 @@ Key properties:
   instead, never read ahead: a bidirectional gRPC stream sends more only after
   it hears back, so reading it to the end first would deadlock. It is
   retryable only if all of it had been sent when the 401 arrived.
-  A `403` is retried the same way, on a request a harness declared answers for
-  its login (a sentinel whose resolver named a report scope that covers the
-  request, `Result.Declared`): a harness that reads it as a dead login is
-  stranded by it as by a 401. It is never reported, since anywhere a 403 is
-  what the credential may not do, and a report spends a renewal (#1022).
+  A status a harness declared on the rule covering the request
+  (`ReportRule.Statuses`, carried per sentinel as `Result.Refusing`) is retried
+  and reported exactly as a 401 is, for the sentinels whose rule declared it,
+  and whichever refusing status either attempt got: Claude Code declares `403`,
+  which Anthropic answers a revoked login with. Any other status, a `403` no
+  rule declared included, is passed through unretried and unreported, since
+  elsewhere it is what the credential may not do, and a report spends a renewal
+  ([ADR 26-12-01-379](../docs/adr/26-12-01-379-a-harness-declares-the-statuses-that-refuse-its-login-and-the-proxy-reports-them.md)).
   The retry is a credential the first attempt did not carry, so it is
   authorized before it is sent, over `Match` of the request about to go — not
   over what the first attempt managed to resolve, since a sentinel that was
@@ -894,9 +920,10 @@ Key properties:
   unresolved transiently is not sent as the retry, and the displaced values are
   sent only when they cover every sentinel the first attempt swapped: either
   would put a sentinel on the wire as itself. A refusal there is the third outcome
-  beside the two above: nothing is re-sent, the upstream's own 401 is what the
-  sandbox gets, and the refusal is recorded as a blocked row carrying that same
-  status, because no 403 was ever sent for it.
+  beside the two above: nothing is re-sent, the upstream's own refusal (its 401,
+  or a status the harness declared) is what the sandbox gets, and the refusal is
+  recorded as a blocked row carrying that same status, because the proxy sent no
+  refusal of its own for it.
 - **A credential the retry could not save is reported back.** The response path
   is the only place that learns a credential has stopped working, so it tells
   the resolver: `rejected` when there was nothing different to send, and
@@ -1114,7 +1141,13 @@ port. An IP literal is matched against IP and CIDR entries only, never a
 domain, so a client that resolves names itself is held to the IPs it was
 allowed. A zoned IPv6 literal (`fe80::1%eth0`) is an IP literal, matched with
 its zone dropped: no entry names a link, so an IP entry covers its address on
-every link. It also owns the merge rule and the coverage check the control plane
+every link. Both a destination and an address entry are read as
+`hostscope.Normalize` reads a host: a numeric IPv4 spelling (`16909060`,
+`1.2.772`) or a NAT64 address (`64:ff9b::102:304`) is the IPv4 address, so
+`*`, which names hosts, does not admit one. A CIDR is read as written, so an
+IPv6 CIDR (`64:ff9b::/96`, `::/0`) admits no NAT64 destination: read as the
+IPv4 range it embeds, it would admit what NAT64 never routes (RFC 6052 keeps
+non-global IPv4 out of the prefix). It also owns the merge rule and the coverage check the control plane
 refuses a wider child with, so validation, merging, and enforcement cannot
 read an entry three ways.
 

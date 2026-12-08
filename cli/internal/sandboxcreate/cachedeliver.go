@@ -19,6 +19,7 @@ import (
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxgit"
+	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/pkg/sourceref"
 	"github.com/discobox-ai/x/gitutil"
 )
@@ -141,13 +142,32 @@ func (d cacheDelivery) deliverLocal(ctx context.Context, source apimodel.GitSour
 		refs["refs/heads/"+pushBranch(branch)] = commit
 		refspecs = append(refspecs, commit+":refs/heads/"+pushBranch(branch))
 	}
+	// The tree the box gets: the snapshot's when there is one, which records
+	// each changed submodule at its HEAD, and otherwise the commit's.
+	tree := commit
 	if snapshotRef != "" {
 		snapshot, err := gitutil.Output(ctx, repoRoot, nil, nil, "rev-parse", "--verify", "--quiet", snapshotRef)
 		if err != nil {
 			return fmt.Errorf("source %q carried uncommitted changes, and the snapshot holding them (%s) is gone from %s", slug, snapshotRef, repoRoot)
 		}
-		refs[snapshotRef] = strings.TrimSpace(snapshot)
+		tree = strings.TrimSpace(snapshot)
+		refs[snapshotRef] = tree
 		refspecs = append(refspecs, "+"+snapshotRef+":"+snapshotRef)
+	}
+	// Its checked-out submodules land first, in pins and pushes of their own:
+	// the sandbox clones as soon as the branch is there (ADR 26-12-01-215 §2).
+	// The considered ref, which the box reads a submodule that has no ref of
+	// its own against, goes with the branch.
+	delivered, left, err := sourceSubmodules(ctx, repoRoot, tree)
+	if err != nil {
+		return err
+	}
+	if err := d.deliverSubmodules(ctx, source, originURL, delivered); err != nil {
+		return err
+	}
+	if len(delivered) > 0 || len(left) > 0 {
+		refs[sourcecache.SubmodulesConsideredRef] = tree
+		refspecs = append(refspecs, "+"+tree+":"+sourcecache.SubmodulesConsideredRef)
 	}
 	if remote := remoteNamed(ctx, repoRoot, source.UpstreamUrl.Or("")); remote != "" {
 		tracking, err := refsUnder(ctx, repoRoot, "refs/remotes/"+remote+"/")
@@ -437,9 +457,19 @@ func (d cacheDelivery) pinOnce(ctx context.Context, pinURL string, body []byte) 
 	case http.StatusConflict:
 		// A pool, or its agent, that is still coming up; any other conflict
 		// is an answer.
-		return pinResult{}, strings.Contains(message, "is not reachable"), err
+		return pinResult{}, PoolNotReachable(message), err
 	}
 	return pinResult{}, false, err
+}
+
+// PoolNotReachable reports whether a 409's message is the server's refusal of
+// a call into a discobox whose pool, or the pool's agent, is not there to ask
+// yet: a condition a caller may wait out, where any other conflict is an
+// answer. The server begins it "sandbox pool is not reachable"; one from
+// before it did names "pool agent is not reachable" instead, so the match is
+// of the words they share. message is the refusal's text or its raw body.
+func PoolNotReachable(message string) bool {
+	return strings.Contains(message, "is not reachable")
 }
 
 // remoteNamed is the name this repository configures the remote at remoteURL

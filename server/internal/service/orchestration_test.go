@@ -21,6 +21,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/resources/sandboxes"
+	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/service"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -33,7 +34,7 @@ func TestSandboxReconcileCancelsWhenGenerationChanges(t *testing.T) {
 	ctx := context.Background()
 	svc, executor, _, projectID := newSandboxTestService(t, nil)
 
-	sandbox, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{HarnessName: serverapi.NewOptString("shell"), Config: serverapi.SandboxCreateConfig{Name: "alpha"}})
+	sandbox, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{HarnessName: serverapi.NewOptString("shell"), Config: serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("alpha")})})
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
@@ -67,7 +68,7 @@ func TestSandboxIntentCreatesGenerationScopedJobs(t *testing.T) {
 	svc, _, _, projectID := newSandboxTestService(t, nil)
 	svc.RegisterSandboxProvider("test", noopSandboxProvider{})
 
-	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{HarnessName: serverapi.NewOptString("shell"), Config: serverapi.SandboxCreateConfig{Name: "alpha"}})
+	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{HarnessName: serverapi.NewOptString("shell"), Config: serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("alpha")})})
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
@@ -86,7 +87,7 @@ func TestReconcileSandboxDoesNotChangeIntent(t *testing.T) {
 	ctx := context.Background()
 	svc, _, _, projectID := newSandboxTestService(t, nil)
 
-	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{HarnessName: serverapi.NewOptString("shell"), Config: serverapi.SandboxCreateConfig{Name: "alpha"}})
+	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{HarnessName: serverapi.NewOptString("shell"), Config: serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("alpha")})})
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
@@ -108,7 +109,7 @@ func TestCreateSandboxRecordsOriginAndDerivesKey(t *testing.T) {
 
 	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{
 		HarnessName: serverapi.NewOptString("shell"),
-		Config:      serverapi.SandboxCreateConfig{Name: "alpha"},
+		Config:      serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("alpha")}),
 		Origin: serverapi.NewOptOrigin(serverapi.Origin{
 			HostId:   "host_aaaaaaaaaaaaaaaa",
 			Hostname: serverapi.NewOptString("laptop"),
@@ -143,7 +144,7 @@ func TestCreateSandboxWithoutOriginLeavesKeyUnset(t *testing.T) {
 
 	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{
 		HarnessName: serverapi.NewOptString("shell"),
-		Config:      serverapi.SandboxCreateConfig{Name: "alpha"},
+		Config:      serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("alpha")}),
 	})
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
@@ -159,8 +160,8 @@ func TestCreateSandboxDefaultsGitSourceSlugs(t *testing.T) {
 
 	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{
 		HarnessName: serverapi.NewOptString("shell"),
-		Config: serverapi.SandboxCreateConfig{
-			Name: "alpha",
+		Config: serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{
+			Name: serverapi.NewOptString("alpha"),
 			Source: serverapi.NewOptGitSource(serverapi.GitSource{
 				Kind: serverapi.GitSourceKindGit,
 			}),
@@ -176,7 +177,7 @@ func TestCreateSandboxDefaultsGitSourceSlugs(t *testing.T) {
 					Slug: serverapi.NewOptString("custom-tools"),
 				},
 			}),
-		},
+		}),
 	})
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
@@ -234,12 +235,12 @@ func TestCreateSandboxDerivesSourceRootFromPrimarySource(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{
 				HarnessName: serverapi.NewOptString("shell"),
-				Config: serverapi.SandboxCreateConfig{
+				Config: serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{
 					// Distinct per case: sandbox names are unique within a
 					// project, and both cases create one in the same project.
-					Name:   "alpha-" + strings.ReplaceAll(tc.name, " ", "-"),
+					Name:   serverapi.NewOptString("alpha-" + strings.ReplaceAll(tc.name, " ", "-")),
 					Source: serverapi.NewOptGitSource(tc.source),
-				},
+				}),
 			})
 			if err != nil {
 				t.Fatalf("create sandbox: %v", err)
@@ -252,7 +253,7 @@ func TestCreateSandboxDerivesSourceRootFromPrimarySource(t *testing.T) {
 
 	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{
 		HarnessName: serverapi.NewOptString("shell"),
-		Config:      serverapi.SandboxCreateConfig{Name: "sourceless"},
+		Config:      serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("sourceless")}),
 	})
 	if err != nil {
 		t.Fatalf("create sandbox without source: %v", err)
@@ -293,7 +294,7 @@ func TestCreateSandboxPinsDefaultHarnessConfig(t *testing.T) {
 
 	// With no explicit harness selector, the sandbox pins the project default so its
 	// required-secret gate and binding materialization resolve at create time.
-	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{Config: serverapi.SandboxCreateConfig{Name: "alpha"}})
+	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{Config: serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("alpha")})})
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
@@ -347,7 +348,7 @@ func TestCreateSandboxRequiresResolvedPool(t *testing.T) {
 		}
 	})
 
-	_, err = svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{HarnessName: serverapi.NewOptString("shell"), Config: serverapi.SandboxCreateConfig{Name: "alpha"}})
+	_, err = svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{HarnessName: serverapi.NewOptString("shell"), Config: serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("alpha")})})
 	var statusErr apperrors.StatusError
 	if !errors.As(err, &statusErr) {
 		t.Fatalf("create sandbox error = %v, want status error", err)
@@ -400,7 +401,7 @@ func TestSandboxIntentIsReconciledByJobQueue(t *testing.T) {
 		}
 	})
 
-	sandbox, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{HarnessName: serverapi.NewOptString("shell"), Config: serverapi.SandboxCreateConfig{Name: "alpha"}})
+	sandbox, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{HarnessName: serverapi.NewOptString("shell"), Config: serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("alpha")})})
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
@@ -562,6 +563,11 @@ func newSandboxTestService(t *testing.T, notify func()) (*service.Service, *sand
 	if err != nil {
 		t.Fatalf("initialize defaults: %v", err)
 	}
+	// The pool's provider type is one this server builds, or it takes no
+	// sandboxes at all.
+	svc.SandboxProviderManager().RegisterFactory("test", func(context.Context, *model.SandboxProviderInstance) (sandbox.Provider, error) {
+		return noopSandboxProvider{}, nil
+	})
 	installDefaultSandboxProviderInstance(ctx, t, appStore, project.ID, "provider-test", "test")
 	seedTestHarnessConfig(ctx, t, appStore, project.ID)
 	if err := engine.Start(ctx); err != nil {
@@ -598,6 +604,11 @@ func installDefaultSandboxProviderInstance(ctx context.Context, t *testing.T, ap
 	}
 	if err := appStore.CreatePool(ctx, pool); err != nil {
 		t.Fatalf("create test pool: %v", err)
+	}
+	// Declared as a Linux pool's agent declares it on its first report: a
+	// create naming no user waits for it (ADR 26-11-19-859).
+	if _, _, err := appStore.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
+		t.Fatalf("declare test pool platform: %v", err)
 	}
 	project, err := appStore.GetProject(ctx, projectID)
 	if err != nil {
@@ -760,7 +771,7 @@ func TestCompleteSandboxSourcePushRecordsCommitAndResumes(t *testing.T) {
 
 	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{
 		HarnessName: serverapi.NewOptString("shell"),
-		Config:      serverapi.SandboxCreateConfig{Name: "alpha"},
+		Config:      serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("alpha")}),
 	})
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
@@ -802,7 +813,7 @@ func TestCompleteSandboxSourcePushRejectsSandboxNotAwaitingSource(t *testing.T) 
 
 	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{
 		HarnessName: serverapi.NewOptString("shell"),
-		Config:      serverapi.SandboxCreateConfig{Name: "alpha"},
+		Config:      serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("alpha")}),
 	})
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
@@ -855,7 +866,7 @@ func TestCompleteSandboxSourcePushRejectsMismatchedCommit(t *testing.T) {
 
 	created, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{
 		HarnessName: serverapi.NewOptString("shell"),
-		Config:      serverapi.SandboxCreateConfig{Name: "alpha"},
+		Config:      serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("alpha")}),
 	})
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
@@ -909,6 +920,10 @@ func (noopSandboxProvider) ImportTree(_ context.Context, _ sandboxes.SandboxRef,
 
 func (noopSandboxProvider) PullSource(context.Context, sandboxes.SandboxRef, sourcecache.PullRequest) (sourcecache.Delivery, error) {
 	panic("unexpected source pull")
+}
+
+func (noopSandboxProvider) RefreshSource(context.Context, sandboxes.SandboxRef, sourcecache.RefreshRequest) (sourcecache.Refresh, error) {
+	panic("unexpected source refresh")
 }
 
 func (noopSandboxProvider) CheckCreateCompatibility(context.Context, sandboxes.SandboxRef) error {

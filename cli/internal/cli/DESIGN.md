@@ -18,7 +18,11 @@ repeating it retries acknowledgment. `admin harness reconsider` requires explici
 `--keep-file` and `--replace-credential` selections before creating a new
 candidate against current revisions. `admin harness discard` leaves local files alone.
 The console reads a candidate ID from agent status and checks its current
-server preview on every listing before offering a save. Empty settings diffs
+server preview each time a listing reads the box before offering a save: on
+every listing with no event stream, and with one, for the boxes the beat read
+(the focus, the boxes an event marked, every box on the minute's whole
+listing), the rest keeping their last answer while their candidate is the same
+(ADR 26-12-03-793 §5). Empty settings diffs
 with no credential changes suppress the band and first-time explainer;
 pending credential handoffs remain visible. The checks run concurrently with
 a bounded deadline and concurrency; failed or mismatched previews offer
@@ -68,7 +72,9 @@ there is no live file reference. `run --bind` uses the same resolver through
 A request has a use part, a delegate part, or both (ADR 26-11-02-022).
 `secret request get` shows each part, its routes, and its roles
 (`requestrole`): name, description marked as the discobox's words, arguments,
-and beside each what its routes grant. `ls` keeps one compact PARTS column.
+and beside each what its routes grant. The list table keeps one compact PARTS
+column and shows the decision maker and optional denial message. It escapes
+line breaks and tabs in the message so each request stays on one row.
 
 `secret request approve` reads the request first, since which parts it has
 decides what the answer must say. An answer names a decision for every part
@@ -206,6 +212,21 @@ historical decisions; `approve/deny` answer them as a person. The console uses
 the same resources through its approval inbox. Approval enables the existing
 setting until a person turns it off in Settings.
 
+## Denying with a message
+
+Every deny command (`secret request deny`, `trust request deny`, `api-access
+deny`) takes `-m/--message` or `--message-file FILE` (`-` for stdin), one or
+the other (`denyMessageFlags`): the person's words to the box that asked, sent
+as the deny route's optional body, and no body without one
+([ADR 26-12-04-993](../../../docs/adr/26-12-04-993-a-denial-carries-the-persons-message-to-the-box-that-asked.md)).
+A server from before denial messages ignores the body and denies all the
+same, so a deny that sent one reads the request back
+(`checkDenyMessageKept`): the command warns, and the console says so in
+place of the usual report, when the message was not kept. `get` shows a
+denial's message beside who decided. A box waiting with
+`api-access request` or `adopt` exits with the message in its error
+(`deniedError`), escaped as a box's text is.
+
 ## Server startup warnings
 
 The local-server launch health handshake carries `health.Status.Warnings`
@@ -240,9 +261,12 @@ creating the box. When the project already has a default harness and no pool was
 specified, placement also uses that response. After a picker, placement reads
 the default pool again in case it changed while the picker was open. If the project needs a default, the picker runs on stderr
 before the detached command prints the box on stdout. Selecting an agent sets
-the project default. Selecting Shell uses it for that box only. Without terminal
-input and stderr, or with `--from-json`, a missing default stops the run before
-creation and points to the one-box override and project default commands. A
+the project default. Selecting Shell uses it for that box only. A run a
+program drives with `--machine` is asked the same question as a `harness`
+event, with or without `--from-json`, and the answer does the same. Otherwise,
+without terminal input and stderr, or with `--from-json`, a missing default
+stops the run before creation and points to the one-box override and project
+default commands. A
 sandbox creating another can receive a 403 for the project read. Its create
 request leaves default resolution and any missing-default error to the server.
 

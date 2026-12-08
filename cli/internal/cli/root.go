@@ -48,6 +48,10 @@ type App struct {
 	autoStart      autoStartServer
 	color          colorWhen
 	errOut         io.Writer
+	// machine is the session a `run --machine` talks to its program through,
+	// once it has one; Execute ends a run that failed before then with the
+	// error event the session would have written.
+	machine *machineSession
 
 	// sandboxConfigPath is where the discobox this CLI runs in, if any, keeps
 	// its sandbox config (see ownSandboxID). Only a test points it elsewhere.
@@ -177,12 +181,12 @@ See "%[1]s run --help" for everything run takes.`, name),
 		// The flags in front of a subcommand are parsed by the command they
 		// were written on, which is the only way the ones whose own flag
 		// parsing is off ever see them. cobra's default hands every flag,
-		// wherever it stood, to the command it finally found; for `cp` and
-		// `tools ssh` that command parses none of them, so
+		// wherever it stood, to the command it finally found; for `cp`,
+		// `tools ssh` and `pull` that command parses none of them, so
 		// `discobox --server ... cp` silently talked to the default endpoint
 		// instead — and cannot simply parse them itself, since after the
-		// command name they are scp's and ssh's own (`-o` is one flag on this
-		// CLI and another on both of those).
+		// command name they are scp's, ssh's and git's own (`-o` is one flag
+		// on this CLI and another on all of those).
 		TraverseChildren: true,
 		// What rootArgs suggests a misspelled command from. Cobra fills this
 		// in when it makes the suggestions itself, which under
@@ -216,7 +220,9 @@ See "%[1]s run --help" for everything run takes.`, name),
 					if err != nil {
 						return err
 					}
-					if !canAskInline(cmd) {
+					// A program driving the command is asked its questions,
+					// never git's own (ADR 26-12-03-272 §3).
+					if !canAskInline(cmd) || machineRequested(cmd) {
 						ctx = sandboxgit.WithNoninteractive(ctx)
 					}
 					cmd.SetContext(ctx)
@@ -269,12 +275,13 @@ See "%[1]s run --help" for everything run takes.`, name),
 	_ = cmd.PersistentFlags().MarkHidden("iroh-log")
 	// Long form only: -p is run's prompt, and a persistent -p here would be
 	// run's too.
-	cmd.PersistentFlags().StringVar(&app.projectID, "project", envOrDefault("DISCOBOX_PROJECT", defaultProjectAlias), "Project ID for this invocation; use default for the user's default project")
-	// Advanced: everything a project is for lives under `discobox admin`, and a
-	// user with one project — which is everyone until they make a second —
-	// gains nothing from a flag on every command's help. It keeps working for
-	// the scripts and the launcher that pass it; it just stops being offered.
-	_ = cmd.PersistentFlags().MarkHidden("project")
+	// The supported way for a program to pick the project per call: a host
+	// tool that drives the CLI passes it on each invocation, so help and the
+	// CLI reference offer it.
+	cmd.PersistentFlags().StringVar(&app.projectID, "project", envOrDefault("DISCOBOX_PROJECT", defaultProjectAlias), "run against the project with this `ID`; defaults to DISCOBOX_PROJECT, and to \"default\", your default project, when that is unset")
+	// Its default is said in words: one taken from DISCOBOX_PROJECT is this
+	// shell's, and would differ between help and the CLI reference.
+	cmd.PersistentFlags().Lookup("project").DefValue = ""
 	// Not a chdir: nothing about this invocation's working directory changes.
 	cmd.PersistentFlags().StringVar(&app.token, "token", os.Getenv("DISCOBOX_TOKEN"), "bearer `TOKEN` for API requests")
 	// A default taken from DISCOBOX_TOKEN is a credential, never printed.
@@ -317,8 +324,10 @@ See "%[1]s run --help" for everything run takes.`, name),
 	cmd.AddCommand(inGroup("automation", app.newAPIAccessCommand()))
 	cmd.AddCommand(inGroup("automation", app.newReleaseCommand()))
 	cmd.AddCommand(inGroup("interface", app.newConsoleCommand()))
+	cmd.AddCommand(inGroup("interface", app.newNotifyCommand()))
 	cmd.AddCommand(inGroup("files", app.newCPCommand()))
 	cmd.AddCommand(inGroup("files", app.newPushCommand()))
+	cmd.AddCommand(inGroup("files", app.newPullCommand()))
 	cmd.AddCommand(inGroup("files", app.newProxyCommand()))
 	cmd.AddCommand(inGroup("files", app.newToolsCommand(includeUserTools)))
 	cmd.AddCommand(inGroup("resources", app.newSecretCommand()))
@@ -832,14 +841,28 @@ func (a *App) serverStartupLine() *statusLine {
 // only what it is, because "Starting server: starting" is the same word twice.
 //
 // A server upgrading pools has started, and says how many pools it is waiting
-// on: progress of its own, not a step of starting. Which they are is in its
-// log, never in the health answer anyone can read.
+// on: progress of its own, not a step of starting. When some of them have
+// failed, the line shows the first one's error (ADR 26-12-02-231), and how
+// many have one, before it rather than after, so a narrow line cuts the error
+// and not the count. A pool still on its way is in the log only.
 func serverStartupText(status health.Status) string {
 	if status.UpgradingPools() {
-		if status.PoolsUpgrading > 0 {
+		if status.PoolsUpgrading <= 0 {
+			return "Upgrading pools"
+		}
+		if len(status.PoolErrors) == 0 {
 			return fmt.Sprintf("Upgrading pools: %d left (`discobox admin server logs` says which)", status.PoolsUpgrading)
 		}
-		return "Upgrading pools"
+		failing := ""
+		switch n := len(status.PoolErrors); {
+		case n >= health.MaxPoolErrors && status.PoolsUpgrading > n:
+			failing = fmt.Sprintf(", at least %d failing", n)
+		case n > 1:
+			failing = fmt.Sprintf(", %d failing", n)
+		}
+		first := status.PoolErrors[0]
+		return fmt.Sprintf("Upgrading pools: %d left%s; %s: %s",
+			status.PoolsUpgrading, failing, terminalSafe(first.Pool), terminalSafe(first.Error))
 	}
 	if phase := strings.TrimSpace(status.Phase); phase != "" {
 		return "Starting server: " + phase

@@ -31,6 +31,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxuser"
 	sandboxtools "github.com/discobox-ai/discobox/pkg/tools"
 	"github.com/discobox-ai/discobox/sandbox-agent/agenttls"
+	"github.com/discobox-ai/discobox/sandbox-agent/approvalwait"
 	"github.com/discobox-ai/discobox/sandbox-agent/autostop"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
 	"github.com/discobox-ai/discobox/sandbox-agent/credentials"
@@ -41,6 +42,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/intake"
 	"github.com/discobox-ai/discobox/sandbox-agent/meta"
 	"github.com/discobox-ai/discobox/sandbox-agent/monitors"
+	"github.com/discobox-ai/discobox/sandbox-agent/oomwatch"
 	"github.com/discobox-ai/discobox/sandbox-agent/ports"
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
 	"github.com/discobox-ai/discobox/sandbox-agent/rawsecrets"
@@ -100,6 +102,9 @@ type Config struct {
 	// Serve wires this to a live secretswatch.Watcher; callers that build a
 	// router directly (e.g. tests) may leave it nil.
 	SecretEnv func() map[string]string
+	// SecretMetadata returns the per-variable secret metadata beside it (ADR
+	// 26-12-03-730), wired by Serve with SecretEnv. Nil is none.
+	SecretMetadata func() map[string]sandboxconfig.SecretMetadata
 	// RawSecrets holds the sandbox's raw secrets (ADR 26-10-27-840). Serve
 	// builds one and keeps it filled from the pool; callers that build a
 	// router directly may leave it nil, which holds none.
@@ -180,8 +185,12 @@ type agentRuntime struct {
 	services   *services.Manager
 	store      *agentstore.Store
 	portsWatch *ports.Watcher
+	oomKills   *oomwatch.Watcher
 	autostop   *autostop.Policy
-	listenAddr string
+	// approvalWaits are the waits the credentials relay records and the
+	// idle stop reads.
+	approvalWaits *approvalwait.Tracker
+	listenAddr    string
 	// awaitSources is the readiness gate — a push-delivered sandbox's working
 	// tree, or the first runtime-config document a pool delivers — nil when
 	// there is nothing to wait for. Built once and shared, because
@@ -286,6 +295,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		WorkingRoot:        cfg.WorkingRoot,
 		RuntimeDir:         cfg.RuntimeDir,
 		SecretEnv:          cfg.SecretEnv,
+		SecretMetadata:     cfg.SecretMetadata,
 		ExecDefaults:       cfg.ExecDefaults,
 		Units:              cfg.ExecUnitManager,
 		Installer:          cfg.Installer,
@@ -351,6 +361,10 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	idleStopConfig.Execs = execManager.List
 	idleStopConfig.PrimaryStatus = manager.PrimaryProgramStatus
 	idleStopConfig.Primary = manager.CurrentPrimary
+	// The credentials relay records the waits it carries, and the idle stop
+	// reads them (ADR 26-12-02-054 §1).
+	approvalWaits := &approvalwait.Tracker{}
+	idleStopConfig.Waits = approvalWaits
 	idleStopConfig.IdleTimeout = appliedAgent.IdleTimeoutDuration()
 	if home, owner, err := runUserHome(execManager); err != nil {
 		slog.Default().Warn("sandbox agent wakes disabled", "error", err)
@@ -387,6 +401,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		slog.Default().Warn("sandbox agent files API disabled", "error", err)
 		fileService = nil
 	}
+	oomKills := oomwatch.New(oomwatch.Config{Logger: slog.Default()})
 	handler := &handler{
 		identity:          cfg.Identity,
 		terminals:         manager,
@@ -400,6 +415,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		sources:           cfg.Sources,
 		execUser:          execManager.DefaultUser(),
 		ports:             portsWatch,
+		oomKills:          oomKills,
 		autostop:          idleStop,
 		meta:              metaFile,
 		runtimeConfig:     cfg.RuntimeConfig,
@@ -446,20 +462,23 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 			handler.startExecHTTP(w, r, chi.URLParam(r, "execId"))
 		})
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/tcp/attach", handler.attachTCPTunnelHTTP)
+		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/unix/attach", handler.attachUnixTunnelHTTP)
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/udp/attach", handler.attachUDPTunnelHTTP)
 		protected.Handle("/api/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/*", http.HandlerFunc(handler.serveGitRepositoryHTTP))
 		protected.Mount("/", generated)
 	})
 	return agentRuntime{
-		router:       router,
-		terminals:    manager,
-		execs:        execManager,
-		services:     serviceManager,
-		store:        localStore,
-		portsWatch:   portsWatch,
-		autostop:     idleStop,
-		listenAddr:   cfg.ListenAddress,
-		awaitSources: awaitSources,
+		router:        router,
+		terminals:     manager,
+		execs:         execManager,
+		services:      serviceManager,
+		store:         localStore,
+		portsWatch:    portsWatch,
+		oomKills:      oomKills,
+		autostop:      idleStop,
+		approvalWaits: approvalWaits,
+		listenAddr:    cfg.ListenAddress,
+		awaitSources:  awaitSources,
 
 		sourceConverger: sourceConverger,
 	}, nil
@@ -737,10 +756,11 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 		logger = slog.Default()
 	}
 	if cfg.SecretEnv == nil {
-		watcher := secretswatch.Watch(ctx, "", func(err error) {
+		watcher := secretswatch.Watch(ctx, "", "", func(err error) {
 			logger.Warn("sandbox agent secrets watch", "error", err)
 		})
 		cfg.SecretEnv = watcher.Env
+		cfg.SecretMetadata = watcher.Metadata
 	}
 	if cfg.RawSecrets == nil {
 		var owner rawsecrets.Owner
@@ -812,6 +832,7 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 	// loop behind it, because classifying a port means connecting to whatever
 	// is behind it (ADR 0046).
 	go built.portsWatch.Run(ctx)
+	go built.oomKills.Run(ctx)
 	// The sandbox powers itself off once nothing has happened in it for the
 	// idle timeout, and the pool agent's auto-start brings it back (ADR 0108).
 	go built.autostop.Run(ctx)
@@ -820,7 +841,7 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 			logger.Debug("sandbox agent hook collector stopped", "error", err)
 		}
 	}()
-	go serveCredentials(ctx, logger, cfg.CredentialsBridgePath, cfg.RawSecrets)
+	go serveCredentials(ctx, logger, cfg.CredentialsBridgePath, cfg.RawSecrets, built.approvalWaits)
 	// The sources converge on the document the intake holds: the one it
 	// restored at start, here, and each one delivered after, from the
 	// handler (ADR 0126 §4).
@@ -889,14 +910,15 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 //
 // The raw secrets are asked for over the same relay (ADR 26-10-27-840 §3),
 // from when it is up until ctx ends; the relay's endpoint does not serve them.
-func serveCredentials(ctx context.Context, logger *slog.Logger, bridgePath string, raw *rawsecrets.Holder) {
+// The waits for an answer it relays are recorded in waits, for the idle stop.
+func serveCredentials(ctx context.Context, logger *slog.Logger, bridgePath string, raw *rawsecrets.Holder, waits *approvalwait.Tracker) {
 	if bridgePath == "" {
 		bridgePath = credentials.DefaultBridgeConfigPath
 	}
 	if err := sourcesready.Wait(ctx, bridgePath, logger); err != nil {
 		return
 	}
-	relay, err := credentials.New(bridgePath)
+	relay, err := credentials.New(bridgePath, waits)
 	if err != nil {
 		logger.Info("sandbox credentials endpoint not started", "reason", err)
 		return

@@ -11,7 +11,9 @@ import (
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/health"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
+	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/proxy/gateway"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -179,11 +181,13 @@ type SandboxService interface {
 	CreateAdoptionRequest(context.Context, string, CreateAdoptionRequestBody) (*model.AdoptionRequest, error)
 	ListAdoptionRequests(context.Context, string, string) ([]model.AdoptionRequest, error)
 	GetAdoptionRequest(context.Context, string, string) (*model.AdoptionRequest, error)
-	DecideAdoptionRequest(context.Context, string, string, bool) (*model.AdoptionRequest, error)
+	ApproveAdoptionRequest(ctx context.Context, projectID, requestID string) (*model.AdoptionRequest, error)
+	DenyAdoptionRequest(ctx context.Context, projectID, requestID, message string) (*model.AdoptionRequest, error)
 	CreateAPIAccessRequest(context.Context, string, CreateAPIAccessRequestBody) (*model.APIAccessRequest, error)
 	ListAPIAccessRequests(context.Context, string, string) ([]model.APIAccessRequest, error)
 	GetAPIAccessRequest(context.Context, string, string) (*model.APIAccessRequest, error)
-	DecideAPIAccessRequest(context.Context, string, string, bool) (*model.APIAccessRequest, error)
+	ApproveAPIAccessRequest(ctx context.Context, projectID, requestID string) (*model.APIAccessRequest, error)
+	DenyAPIAccessRequest(ctx context.Context, projectID, requestID, message string) (*model.APIAccessRequest, error)
 	ReleaseSandbox(context.Context, string, string) error
 
 	// UpgradeBasis is what the API mappers report a sandbox's available
@@ -215,7 +219,9 @@ type SandboxService interface {
 	// The pool agent recreates the container from it and keeps the power state
 	// it had (ADR 0021).
 	UpgradeSandbox(ctx context.Context, projectID, sandboxID string, input UpgradeSandboxBody) (*model.Sandbox, error)
-	PullSandboxSource(ctx context.Context, projectID, sandboxID, slug string, input PullSandboxSourceBody) (*model.Sandbox, error)
+	// PullSandboxSource answers the sandbox when it delivered a source still
+	// owed, and the refresh when it refreshed a delivered one.
+	PullSandboxSource(ctx context.Context, projectID, sandboxID, slug string, input PullSandboxSourceBody) (*model.Sandbox, *sourcecache.Refresh, error)
 	CompleteSandboxSourcePush(ctx context.Context, projectID, sandboxID string, input CompleteSandboxSourcePushBody) (*model.Sandbox, error)
 	// UpdateSandboxMeta carries a change to the name, description or tags into the
 	// sandbox, which holds them, and records what it holds afterwards
@@ -451,6 +457,10 @@ type PoolService interface {
 	// their sandboxes, from every pool the filter allows, merged as
 	// ListHTTPAudit merges (ADR 0148).
 	ListDNSAudit(ctx context.Context, projectID string, filter DNSAuditFilter) (*DNSAuditResult, error)
+	// OpenPoolPprof fetches one profile from one of the pool's processes —
+	// agent, proxy or mediator — through the pool's agent, on a pool with
+	// profiling on. The caller closes the profile's body.
+	OpenPoolPprof(ctx context.Context, projectID, poolID, process, profile string, seconds int) (*sandbox.PoolProfile, error)
 	// OpenPoolConsole attaches to the pool host's administrative console: a
 	// privileged root shell on the machine running the pool's runtime, for
 	// debugging the backend itself.
@@ -507,7 +517,7 @@ type SecretService interface {
 	ListSecretRequests(ctx context.Context, projectID, status string) ([]model.SecretRequest, error)
 	GetSecretRequest(ctx context.Context, projectID, requestID string) (*model.SecretRequest, error)
 	ApproveSecretRequest(ctx context.Context, projectID, requestID string, input ApproveSecretRequestBody) (*model.SecretRequest, error)
-	DenySecretRequest(ctx context.Context, projectID, requestID string) error
+	DenySecretRequest(ctx context.Context, projectID, requestID, message string) error
 
 	// Refresh requests ask a person for a new value of a token (ADR
 	// 26-09-25-122 §4); RefreshSecret answers one, and a person may dismiss
@@ -563,7 +573,7 @@ type HostTrustService interface {
 	ListTrustRequests(ctx context.Context, projectID, status string) ([]model.HostTrustRequest, error)
 	GetTrustRequest(ctx context.Context, projectID, requestID string) (*model.HostTrustRequest, error)
 	ApproveTrustRequest(ctx context.Context, projectID, requestID string, input ApproveTrustRequestBody) (*model.HostTrustRequest, error)
-	DenyTrustRequest(ctx context.Context, projectID, requestID string) error
+	DenyTrustRequest(ctx context.Context, projectID, requestID, message string) error
 
 	ListSandboxHostTrusts(ctx context.Context, projectID, sandboxID string) ([]model.HostTrust, error)
 	DeleteSandboxHostTrust(ctx context.Context, projectID, sandboxID, trustID string) error
@@ -792,8 +802,9 @@ type Services struct {
 }
 
 // PoolUpgradeService counts the pools registered before this server started
-// that it has not yet brought onto its agent. Which they are is logged, not
-// answered: the count is all the unauthenticated health endpoint gives.
+// that it has not yet brought onto its agent, and gives the last error of
+// those that have one, which the unauthenticated health endpoint carries
+// (ADR 26-12-02-231). What every pool waits on is logged, not answered.
 type PoolUpgradeService interface {
 	PoolsUpgrading(ctx context.Context) PoolUpgrades
 }
@@ -804,6 +815,10 @@ type PoolUpgradeService interface {
 type PoolUpgrades struct {
 	Upgrading int
 	Draining  int
+	// Errors is, for the pools counted that have one, each one's name and
+	// last error, sorted by name. Health carries the first
+	// health.MaxPoolErrors.
+	Errors []health.PoolError
 }
 
 // AssetService serves bundles to a pool by blob (ADR 26-10-16-423 §13): only

@@ -1419,6 +1419,12 @@ type agentDriver struct {
 	// shutdownRefused has a machine refuse to power off in order, so its
 	// stop is forced.
 	shutdownRefused atomic.Bool
+	// killHangs, when set, has a forced stop block until it is closed,
+	// whatever its context, as a driver whose kill waits on a watcher that
+	// never sees the machine stop does. killHangsOff does the same once it
+	// has killed the machine, which then reads stopped.
+	killHangs    chan struct{}
+	killHangsOff chan struct{}
 	// startRefused has every start refused, as a provider that will not
 	// resume a paused machine refuses it.
 	startRefused atomic.Bool
@@ -1783,6 +1789,15 @@ func (m *agentMachine) Shutdown(ctx context.Context, reboot bool) error {
 }
 
 func (m *agentMachine) Kill(ctx context.Context) error {
+	if hang := m.driver.killHangs; hang != nil {
+		<-hang
+	}
+	if hang := m.driver.killHangsOff; hang != nil {
+		m.driver.agents.stop(m.inst.Name)
+		err := m.Machine.Kill(ctx)
+		<-hang
+		return err
+	}
 	if lose := m.driver.forcedOff; lose != nil {
 		m.driver.forcedOff = nil
 		if err := lose(ctx, m.Machine); err != nil {
@@ -2023,6 +2038,17 @@ type fakeMachineAgent struct {
 	// it was told of (autostop/confirm, autostop/resumed).
 	confirms int
 	resumes  int
+	// calls is what it was told, in order: "runtime-config" for each
+	// delivery, and "resumed" or "woken" with the wakeAt its body named, if
+	// any ("woken 2026-…").
+	calls []string
+}
+
+// told is what the agent was told, in order (calls).
+func (a *fakeMachineAgent) told() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.calls)
 }
 
 // autostopCalls is how many power-downs the agent confirmed and how many
@@ -2075,6 +2101,7 @@ func (a *fakeMachineAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		a.mu.Lock()
 		a.delivered = append(a.delivered, doc.Revision)
+		a.calls = append(a.calls, "runtime-config")
 		a.mu.Unlock()
 		if err := json.NewEncoder(w).Encode(doc); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -2088,16 +2115,31 @@ func (a *fakeMachineAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.clears++
 		a.mu.Unlock()
 		_, _ = io.WriteString(w, `{"paths":[]}`)
-	case r.Method == http.MethodPost && (r.URL.Path == prefix+"/autostop/confirm" || r.URL.Path == prefix+"/autostop/resumed"):
+	case r.Method == http.MethodPost && (r.URL.Path == prefix+"/autostop/confirm" || r.URL.Path == prefix+"/autostop/resumed" || r.URL.Path == prefix+"/autostop/woken"):
 		if !a.authorized(r, sandboxconfig.AutostopConfirmScope) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		var body struct {
+			WakeAt *time.Time `json:"wakeAt"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		route := path.Base(r.URL.Path)
+		call := route
+		if body.WakeAt != nil {
+			call += " " + body.WakeAt.UTC().Format(time.RFC3339)
+		}
 		a.mu.Lock()
-		if strings.HasSuffix(r.URL.Path, "/confirm") {
+		switch route {
+		case "confirm":
 			a.confirms++
-		} else {
+		case "resumed":
 			a.resumes++
+		}
+		if route != "confirm" {
+			a.calls = append(a.calls, call)
 		}
 		a.mu.Unlock()
 		_, _ = io.WriteString(w, `{}`)

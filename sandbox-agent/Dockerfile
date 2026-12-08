@@ -166,6 +166,7 @@ COPY pkg/secretroute ./pkg/secretroute
 COPY pkg/sourcecache ./pkg/sourcecache
 COPY pkg/sourceref ./pkg/sourceref
 COPY pkg/sse ./pkg/sse
+COPY pkg/tarlinks ./pkg/tarlinks
 COPY pkg/tarsums ./pkg/tarsums
 COPY pkg/tools ./pkg/tools
 COPY pkg/vsock ./pkg/vsock
@@ -247,6 +248,7 @@ COPY pkg/harnesscapture ./pkg/harnesscapture
 COPY pkg/imagecache ./pkg/imagecache
 COPY internal ./internal
 COPY pkg/platform ./pkg/platform
+COPY pkg/poolhealth ./pkg/poolhealth
 COPY pkg/programstatus ./pkg/programstatus
 COPY pkg/provisionspec ./pkg/provisionspec
 COPY pkg/randomname ./pkg/randomname
@@ -264,7 +266,9 @@ COPY pkg/sourcecache ./pkg/sourcecache
 COPY pkg/sourceref ./pkg/sourceref
 COPY pkg/requestprogress ./pkg/requestprogress
 COPY pkg/sse ./pkg/sse
+COPY pkg/tarlinks ./pkg/tarlinks
 COPY pkg/tarsums ./pkg/tarsums
+COPY pkg/teardown ./pkg/teardown
 COPY pkg/tools ./pkg/tools
 COPY pkg/version ./pkg/version
 COPY pkg/wsrecord ./pkg/wsrecord

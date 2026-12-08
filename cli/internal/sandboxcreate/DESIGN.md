@@ -14,6 +14,12 @@ sandbox create requests.
   `policy=FILE` within one binding to merge independently parameterized files;
   inline `@ROUTE` values are mutually exclusive), builds the API
   body, and submits prompt sandbox creates.
+- `ResponseError` (`problem.go`) is the one mapping of an API response other
+  than the expected one to an error, for this package's calls and every CLI
+  command's: a server's RFC 9457 problem stays whole as a `ProblemError`
+  (status, type, title, detail, instance), so `run --machine` can report it as
+  data (ADR 26-12-03-272 §4), and its text is the escaped sentence a person
+  reads.
 - The console and inline harness pickers use the same choice labels and
   selection rules. An agent choice sets the project default, and Shell
   supplies an override for the current box.
@@ -77,9 +83,11 @@ sandbox create requests.
   macOS. Windows has no POSIX identity to capture and instead sends a fixed
   one: `discobox`, uid/gid the guest's first account id (1000 on Linux, 501 on
   macOS), home left to the sandbox. Translating a SID and a `C:\Users`
-  home yields nothing usable, and sending nothing means the image's own user
-  ([ADR 0025](../../../docs/adr/0025-the-sandbox-user-is-one-contract-resolved-inside-the-sandbox.md)
-  §5) — root on the sandbox base image. A stated identity is not a guess about the
+  home yields nothing usable. Sending nothing gets the server's default account
+  instead, which on Linux is this same `discobox` account
+  ([ADR 26-11-19-859](../../../docs/adr/26-11-19-859-sandbox-create-supplies-an-account-and-a-handle.md)),
+  but a server from before that default gives the image's own user, which is
+  root on the sandbox base image. A stated identity is not a guess about the
   local machine, because there is no local answer to get wrong.
 - Every identity sent carries both ids, because sandbox create refuses an account
   named without its uid and an id its guest does not give an account
@@ -245,7 +253,21 @@ sandbox create requests.
   a pin naming every ref of the delivery, then one `git push --atomic` of what
   the pool could not create. A local checkout is delivered out of the
   `LocalSources` the create returned — its branch at the pinned commit, its
-  snapshot, and its remote's branches (as `refs/remotes/origin/*`) and tags. A
+  snapshot, and its remote's branches (as `refs/remotes/origin/*`) and tags.
+  Its checked-out submodules go first (`submodules.go`,
+  [ADR 26-12-01-215](../../../docs/adr/26-12-01-215-a-local-sources-checked-out-submodules-are-delivered-with-it-and-the-rest-are-named.md)):
+  each gitlink of the delivered tree (the snapshot's when dirty) whose path here
+  is a repository of its own holding the commit, recursively, pinned and pushed
+  from that repository under `sourcecache.SubmoduleRef` — one component per
+  path, escaped, so a nested submodule's ref is not beneath its parent's — before
+  the branch, which a sandbox clones as soon as it lands; the delivered tree is
+  named under `sourcecache.SubmodulesConsideredRef` with the branch whenever it
+  has a gitlink. A gitlink whose path the tree spells, or a link resolves,
+  outside the source (`localPath`, `checkedOutHere`) is never run in or pushed
+  from, and a shallow one is not pushed, since a cache is never shallow; both
+  are left out like an uninitialised one. The create warns (`warnSubmodules`) of the submodules not
+  checked out here, and, when it carries uncommitted work, of the work inside
+  delivered ones, which arrive at their commit. A
   remote URL is listed with `ls-remote`, and only when the pool lacks
   something fetched into this client's bare cache of that remote
   (`clientGitCacheRoot`, `<user cache dir>/discobox/client/git`): first what
@@ -277,6 +299,16 @@ sandbox create requests.
   same `DeliverSource`; only where the repositories come from differs — a create
   has just resolved them, a later delivery finds them again from each source's
   recorded local directory. See the CLI design doc's "Re-delivering Source".
+- `RefreshSource` (`refresh.go`) refreshes a delivered remote source's pool
+  copy of its remote for `discobox push`
+  ([ADR 26-11-24-142](../../../docs/adr/26-11-24-142-a-push-refreshes-a-remote-sources-pool-copy-of-its-remote.md)):
+  the `pull` route anonymously, then the credential policy
+  (`chooseCredentialDelivery`, the create's own), with `fillCredential`
+  shared with the create's lend. Its local form fetches into the same client
+  cache `deliverRemote` uses, pruned so no tag the remote dropped is pushed
+  back, and pushes `refs/remotes/origin/*` and `refs/tags/*`; what moved is
+  git's porcelain report. It drops no branch: a pool takes no delete in a
+  push, so only the pool's own refresh drops what the remote dropped.
 - A non-Git directory is captured in a temporary repository after copy consent.
   Before create, `pending.go` publishes a self-contained bare repository and
   versioned manifest under `<os.UserConfigDir()>/discobox/client/pending-sources`.
@@ -368,7 +400,10 @@ sandbox create requests.
   clock.
 - The sandbox name is generated here (`randomname`), and sandbox names are
   unique within a project, so `CreatePromptSandbox` retries a 409 with a fresh
-  name a bounded number of times. A draw that repeats an attempted name gets a
+  name a bounded number of times. The server draws one itself for a create
+  that names none (ADR 26-11-19-859), but a server from before that refuses
+  such a create, and `run` works against both, so the prompt path keeps its
+  own draw; `admin box create` without `--name` relies on the server's. A draw that repeats an attempted name gets a
   numeric suffix so no rejected name is sent again. Only a generated name is replaced this way: a
   name the user typed is theirs, so `discobox admin box create --name` reports
   the conflict instead of quietly creating something else.

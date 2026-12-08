@@ -55,7 +55,7 @@ func (r *SandboxReconciler) Reconcile(ctx context.Context, id string) (reconcile
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	sandbox, err := r.store.GetSandbox(ctx, projectID, sandboxID)
+	sandbox, err := r.store.GetSandbox(ctx, projectID, sandboxID, store.SandboxFromPrimary(), store.WithSandboxSkills())
 	if errors.Is(err, store.ErrNotFound) {
 		return reconcile.Result{}, nil
 	}
@@ -63,6 +63,43 @@ func (r *SandboxReconciler) Reconcile(ctx context.Context, id string) (reconcile
 		return reconcile.Result{}, err
 	}
 
+	return r.reconcileLoaded(ctx, sandbox)
+}
+
+// sandboxReconcileJob admits deferred upgrades before handing the recorded
+// spec to the runtime executor. Inline reconciles execute existing intent.
+type sandboxReconcileJob struct {
+	*SandboxReconciler
+	service *Service
+}
+
+func (r *sandboxReconcileJob) Reconcile(ctx context.Context, id string) (reconcile.Result, error) {
+	projectID, sandboxID, err := splitSandboxDirtyID(id)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	sb, err := r.store.GetSandbox(ctx, projectID, sandboxID, store.SandboxFromPrimary(), store.WithSandboxSkills())
+	if errors.Is(err, store.ErrNotFound) {
+		return reconcile.Result{}, nil
+	}
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if automaticRepinStop.eligible(sb) {
+		current, err := r.service.maybeRepinStoppedSandbox(ctx, sb, automaticRepinStop)
+		if err != nil {
+			return reconcile.Result{}, err
+		}
+		if current.Generation != sb.Generation {
+			// Requeue the active claim for delivery of the newly recorded spec.
+			return reconcile.RequeueAfter(0), nil
+		}
+		sb = current
+	}
+	return r.reconcileLoaded(ctx, sb)
+}
+
+func (r *SandboxReconciler) reconcileLoaded(ctx context.Context, sandbox *model.Sandbox) (reconcile.Result, error) {
 	result, err := r.ReconcileSandbox(ctx, sandbox)
 	if errors.Is(err, reconcile.ErrSuperseded) {
 		// Superseded: the newer intent's mark re-runs us, and it is the run that
@@ -72,7 +109,7 @@ func (r *SandboxReconciler) Reconcile(ctx context.Context, id string) (reconcile
 	if err == nil {
 		return result, nil
 	}
-	if current, gerr := r.store.GetSandbox(ctx, projectID, sandboxID); gerr == nil &&
+	if current, gerr := r.store.GetSandbox(ctx, sandbox.ProjectID, sandbox.ID); gerr == nil &&
 		current.ErrorMessage != nil && current.Converged() {
 		return reconcile.Result{}, nil // failure recorded on the resource: converged until new intent
 	}
@@ -386,11 +423,16 @@ func (r *SandboxReconciler) delete(ctx context.Context, sandbox *model.Sandbox, 
 		// A purge is never settled: whatever stopped the removal — the pool's
 		// host away, its proxy, an agent not yet upgraded, the pool's own
 		// failure — it is retried until the pool confirms the data is gone
-		// (ADR 0022 §3, ADR 26-11-03-724 §2). Settled, nothing retried it,
+		// (ADR 0022 §3, ADR 26-11-03-724 §2). The one purge that needs no
+		// confirmation is on a pool whose provider type this server cannot
+		// build, which deleteSandbox answers without asking (ADR 26-12-03-800
+		// §4). Settled, nothing retried it,
 		// and a retention's purge has no one to purge again. Like a teardown
-		// the pool did not answer it records nothing, so the sandbox reads
-		// `deleting`, not `error`, while it waits; the purge's 409 and the
-		// engine's log carry why.
+		// the pool did not answer it records no failure, so the sandbox reads
+		// `deleting`, not `error`, while it waits. Why it waits is kept apart
+		// from the failure, in the sandbox's delete error, which the next
+		// attempt overwrites (ADR 26-12-05-146 §1).
+		r.recordDeleteError(ctx, sandbox, err)
 		return err
 	}
 	sandbox.ObservedGeneration = generation
@@ -400,6 +442,19 @@ func (r *SandboxReconciler) delete(ctx context.Context, sandbox *model.Sandbox, 
 		return err
 	}
 	return r.softDelete(ctx, sandbox, generation)
+}
+
+// recordDeleteError keeps why an attempt to remove the sandbox failed on it
+// (ADR 26-12-05-146 §1). An attempt cut short by its own context says nothing
+// about the pool, so it is not kept. Failing to keep it fails nothing: the
+// purge is retried either way, and the next attempt writes it again.
+func (r *SandboxReconciler) recordDeleteError(ctx context.Context, sandbox *model.Sandbox, cause error) {
+	if ctx.Err() != nil {
+		return
+	}
+	if err := r.store.RecordSandboxDeleteError(ctx, sandbox.ProjectID, sandbox.ID, cause.Error(), time.Now()); err != nil {
+		slog.Warn("record sandbox delete error", "project", sandbox.ProjectID, "sandbox", sandbox.ID, "error", err)
+	}
 }
 
 func (r *SandboxReconciler) softDelete(ctx context.Context, sandbox *model.Sandbox, generation int64) error {
@@ -565,6 +620,21 @@ func (r *SandboxReconciler) ensureSandboxCreated(ctx context.Context, sb *model.
 }
 
 func (r *SandboxReconciler) deleteSandbox(ctx context.Context, sb *model.Sandbox) error {
+	// A box on a pool whose provider type this server cannot build is
+	// deleted as its row alone, as its pool is: nothing this server could
+	// build reaches what it ran (ADR 26-12-03-800 §4). It is the one delete
+	// written without a provider's confirmation, so it says so in the log:
+	// whatever the box ran, if anything still runs it, is left running. A
+	// buildable type that fails to build is not this, and is retried below.
+	// Every type is registered before the engine runs (service.New), so a
+	// type this server builds is never taken for one it cannot.
+	if r.manager != nil && sb.Pool != nil && sb.Pool.ProviderInstance != nil && !r.manager.Buildable(sb.Pool.ProviderInstance.Type) {
+		slog.WarnContext(ctx, "deleting a sandbox as its row alone: this server cannot build its pool's provider type, so nothing it ran was removed",
+			"sandboxId", sb.ID, "poolId", sb.PoolID, "providerType", sb.Pool.ProviderInstance.Type)
+		sb.SecretState = nil
+		sb.ProviderState = nil
+		return nil
+	}
 	provider, err := r.resolveProvider(ctx, sb)
 	if err != nil {
 		return err
@@ -579,7 +649,8 @@ func (r *SandboxReconciler) deleteSandbox(ctx context.Context, sb *model.Sandbox
 	// Remove returns only once the provider has confirmed the container and the
 	// sandbox's data are both gone (ADR 0022 §3). Everything after this point —
 	// the deleted state, and then the row itself — is written on the strength of
-	// that confirmation, so an error here must not be swallowed. ErrNotFound is
+	// that confirmation, so an error here must not be swallowed. (The row-only
+	// delete above is the exception: there is no provider to confirm.) ErrNotFound is
 	// the one exception: a provider that never heard of the sandbox is not
 	// holding data for it.
 	state, err := provider.Remove(ctx, sandboxRefFromSandbox(sb), secretState)
@@ -659,6 +730,9 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 		}
 		if opts.SentinelGenerations, err = r.store.SentinelGenerations(ctx, sb.ProjectID, assignments); err != nil {
 			return CreateOptions{}, fmt.Errorf("list sentinel value generations: %w", err)
+		}
+		if opts.SecretMetadata, err = r.store.SecretMetadata(ctx, sb.ProjectID, assignments); err != nil {
+			return CreateOptions{}, fmt.Errorf("list secret metadata: %w", err)
 		}
 		// Merged from the levels as they stand, so a new container is restricted
 		// from its first request (ADR 26-10-01-032 §5). A failed read fails the

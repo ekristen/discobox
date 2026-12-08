@@ -586,6 +586,19 @@ components:
                 - envName
                 - delivery
             type: object
+        SecretMetadata:
+            additionalProperties: false
+            description: What a bound credential was recorded to be, without being it (ADR 26-12-03-730).
+            properties:
+                scopes:
+                    description: What the grant may do, as recorded with the credential.
+                    items:
+                        type: string
+                    type: array
+                subscriptionType:
+                    description: The plan or account kind the grant belongs to.
+                    type: string
+            type: object
         SentinelGrant:
             additionalProperties: false
             description: One binding's say over a sentinel - its route lists, every one of which a request must pass, and when it lapses. Grants are never merged into one list, so a blocked route refuses only within its own grant.
@@ -1066,6 +1079,51 @@ components:
                 workingPath: {type: string}
                 credential:
                     $ref: '#/components/schemas/GitCredential'
+        PoolSourceRefreshRequest:
+            additionalProperties: false
+            type: object
+            required: [key, remote]
+            properties:
+                key: {type: string}
+                remote: {type: string}
+                branch:
+                    type: string
+                    description: Refresh only this branch of the remote, and its tags. Absent refreshes every branch and tag, and drops the namespace's branches the remote no longer has.
+                credential:
+                    $ref: '#/components/schemas/GitCredential'
+        SourceRefresh:
+            additionalProperties: false
+            type: object
+            required: [status]
+            properties:
+                status:
+                    type: string
+                    description: refreshed, needs_credential, unreachable, or missing_branch.
+                protocol:
+                    type: string
+                host:
+                    type: string
+                path:
+                    type: string
+                updates:
+                    type: array
+                    description: The refs a refresh moved in the source's namespace.
+                    items:
+                        $ref: '#/components/schemas/SourceRefUpdate'
+        SourceRefUpdate:
+            additionalProperties: false
+            type: object
+            required: [ref]
+            properties:
+                ref:
+                    type: string
+                    description: The ref's name in the namespace, refs/remotes/origin/<branch> or refs/tags/<tag>.
+                old:
+                    type: string
+                    description: What it named before; absent for a ref the refresh created.
+                new:
+                    type: string
+                    description: What it names now; absent for a ref the refresh deleted.
         GitCredential:
             additionalProperties: false
             type: object
@@ -1162,6 +1220,12 @@ components:
                 size:
                     $ref: '#/components/schemas/SandboxSize'
                     description: The sandbox's size, resolved by the control plane from the sandbox's own and its pool's (ADR 26-11-23-445 §2), which the pool applies as it is and records in the sandbox's tree, so a machine or container made again for it later gets the same. Absent when it has none, which leaves its box to the runtime's default.
+                secretMetadata:
+                    description: Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the credential (ADR 26-12-03-730). A variable whose secret records neither is absent.
+                    additionalProperties:
+                        $ref: '#/components/schemas/SecretMetadata'
+                    nullable: true
+                    type: object
             required:
             - sandboxId
             - config
@@ -1684,11 +1748,14 @@ components:
                         stops it; sleep when it reported a sleep request, which a
                         runtime that can freeze freezes and any other stops; exit
                         when it reported its primary terminal's shell has exited,
-                        which always stops it.
+                        which always stops it; blocked when it reported itself idle
+                        while waiting on a person, which a runtime that can freeze
+                        freezes, as for sleep, and any other stops.
                     enum:
                     - idle
                     - sleep
                     - exit
+                    - blocked
                     type: string
             required:
             - reason
@@ -1764,6 +1831,10 @@ components:
                     description: Admission epoch of an explicit start, or the wake epoch of a scheduled wake. The pool validates it with the control plane under its power lock before executing; omitted for actions.
                     type: integer
                     format: int64
+                wakeAt:
+                    description: The time of the wake a scheduled wake's start was made for, as the control plane judged it due. When the start boots or thaws the sandbox, the pool tells the sandbox, which sets aside every wake due by it whatever its own clock says. Sent only to an agent that declared wakeStarts; omitted for every other start.
+                    type: string
+                    format: date-time
                 force:
                     type: boolean
             type: object
@@ -1854,6 +1925,12 @@ components:
                     description: Replacement secret-bound environment variable name to sentinel placeholder map for a running sandbox.
                     additionalProperties:
                         type: string
+                    nullable: true
+                    type: object
+                secretMetadata:
+                    description: Replacement per-variable secret metadata (ADR 26-12-03-730), sent with secretEnv to an agent that declared secretMetadata. An empty map clears it; left out, the sandbox keeps what it was last sent.
+                    additionalProperties:
+                        $ref: '#/components/schemas/SecretMetadata'
                     nullable: true
                     type: object
             type: object
@@ -1979,6 +2056,37 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/SourceDelivery'
+                default:
+                    description: Error
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+
+    /api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/sources/{slug}/refresh:
+        post:
+            operationId: pool-refresh-sandbox-source
+            description: Refresh a delivered source's namespace from its remote over HTTPS, its remote-tracking branches and tags only. A credential, when lent, is used inside this request and never persisted.
+            security:
+                - poolBearerAuth: []
+            parameters:
+                - {in: path, name: projectId, required: true, schema: {type: string}}
+                - {in: path, name: poolId, required: true, schema: {type: string}}
+                - {in: path, name: sandboxId, required: true, schema: {type: string}}
+                - {in: path, name: slug, required: true, schema: {type: string}}
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PoolSourceRefreshRequest'
+            responses:
+                '200':
+                    description: The refresh's result
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SourceRefresh'
                 default:
                     description: Error
                     content:

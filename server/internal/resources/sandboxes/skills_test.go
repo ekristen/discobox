@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
@@ -13,6 +14,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/sandboxexport"
 	"github.com/discobox-ai/discobox/server/internal/services"
+	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
 // A create's skills are kept with the sandbox's spec, content and all, and a
@@ -23,11 +25,11 @@ func TestCreateKeepsItsSkillsAndRefusesBadOnes(t *testing.T) {
 	ctx, svc, st, _ := transferFixture(t)
 	configuredHarness(t, st, "codex", "Codex")
 	create := func(name string, skills serverapi.SandboxCreateConfigSkills) (*model.Sandbox, error) {
-		config := serverapi.SandboxCreateConfig{Name: name}
+		config := serverapi.SandboxCreateConfig{Name: serverapi.NewOptString(name)}
 		config.SetSkills(serverapi.NewOptSandboxCreateConfigSkills(skills))
 		return svc.CreateSandbox(ctx, "project-1", services.CreateSandboxBody{
 			HarnessName: serverapi.NewOptString("codex"),
-			Config:      config,
+			Config:      serverapi.NewOptSandboxCreateConfig(config),
 		})
 	}
 
@@ -40,7 +42,7 @@ func TestCreateKeepsItsSkillsAndRefusesBadOnes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create with skills: %v", err)
 	}
-	sb, err := st.GetSandbox(ctx, "project-1", created.ID)
+	sb, err := st.GetSandbox(ctx, "project-1", created.ID, store.WithSandboxSkills())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,11 +118,56 @@ func TestImportHoldsSkillsToTheCreatesLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("import with good skills: %v", err)
 	}
-	sb, err := st.GetSandbox(ctx, "project-1", result.Sandbox.ID)
+	sb, err := st.GetSandbox(ctx, "project-1", result.Sandbox.ID, store.WithSandboxSkills())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(sb.Skills, sandboxconfig.Skills{"foo": {Skill: "# foo"}}) {
 		t.Fatalf("imported skills = %#v", sb.Skills)
+	}
+}
+
+// A create naming a source directory or home the pool would replace with a
+// fallback is refused with a 400 naming the field before anything is written.
+func TestCreateRefusesADirectoryThePoolWouldNotPlace(t *testing.T) {
+	ctx, svc, st, _ := transferFixture(t)
+	configuredHarness(t, st, "codex", "Codex")
+	placed := serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("placed")}
+	placed.SetSource(serverapi.NewOptGitSource(serverapi.GitSource{
+		Kind:        serverapi.GitSourceKindGit,
+		Destination: serverapi.NewOptGitSourceDestination(serverapi.GitSourceDestination{Directory: serverapi.NewOptString("/work\tspace")}),
+	}))
+	homed := serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("homed")}
+	homed.SetUser(serverapi.NewOptSandboxUser(serverapi.SandboxUser{
+		Name:          serverapi.NewOptString("discobox"),
+		UID:           serverapi.NewOptInt64(10000),
+		Gid:           serverapi.NewOptInt64(10000),
+		HomeDirectory: serverapi.NewOptString("/home/dis\tcobox"),
+	}))
+	for _, tc := range []struct {
+		config serverapi.SandboxCreateConfig
+		field  string
+	}{
+		{placed, "source directory"},
+		{homed, "home directory"},
+	} {
+		_, err := svc.CreateSandbox(ctx, "project-1", services.CreateSandboxBody{
+			HarnessName: serverapi.NewOptString("codex"),
+			Config:      serverapi.NewOptSandboxCreateConfig(tc.config),
+		})
+		var status interface{ StatusCode() int }
+		if !errors.As(err, &status) || status.StatusCode() != http.StatusBadRequest {
+			t.Fatalf("%s: err = %v, want a 400", tc.config.Name.Value, err)
+		}
+		if !strings.Contains(err.Error(), tc.field) {
+			t.Fatalf("%s: err %q does not name %q", tc.config.Name.Value, err, tc.field)
+		}
+	}
+	all, err := st.ListSandboxes(ctx, "project-1", "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 0 {
+		t.Fatalf("sandboxes = %d, want none: a refused create left one behind", len(all))
 	}
 }

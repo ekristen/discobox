@@ -19,6 +19,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/controlplane"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/wire"
 )
 
@@ -150,6 +151,16 @@ type Bootstrap struct {
 	// plain HTTP rather than TLS its CA issues, the pool's own setting (ADR
 	// 26-10-29-481 §3). The pool tells each sandbox in its bootstrap.
 	DisableAgentEndpointTLS bool `json:"disableAgentEndpointTls,omitempty"`
+	// Profiling has the agent, the proxy and the BuildKit mediator each serve
+	// Go's pprof endpoints on their fixed loopback address, the pool's own
+	// setting (ADR 26-11-24-418 §2). The agent serves its own and tells the
+	// two units theirs through proxy.env. Left out when off, so a pool that
+	// never set it keeps the placement it was made with, and an agent from
+	// before the field still starts. An agent that old refuses a bootstrap
+	// that turns it on (pool-agent/REVIEW.md "Bootstrap fields reach older
+	// agents"): turning profiling on for a pool whose agent bundle is pinned
+	// or overridden to one that old stops the pool until it is turned off.
+	Profiling bool `json:"profiling,omitempty"`
 	// SandboxOS is the operating system the pool's sandboxes run, which the
 	// pool named when it was created and its provider writes here (ADR
 	// 26-11-11-963 §1) unless it is linux. The agent declares it, with its
@@ -370,19 +381,36 @@ type StatusRequest struct {
 	// before sends none, and is sent its body routes without them, which it
 	// would read as routes it cannot hold.
 	SentinelFormPlaces bool `json:"sentinelFormPlaces"`
+	// SecretMetadata declares that this agent takes each secret-bound
+	// variable's recorded scopes and plan as secretMetadata (ADR
+	// 26-12-03-730). Always true from an agent that has it; one from before
+	// sends none, and is sent none, which its decoder would refuse.
+	SecretMetadata bool `json:"secretMetadata"`
+	// WakeStarts declares that this agent takes a scheduled wake's start with
+	// the wake's time (wakeAt), and tells a sandbox it boots or thaws which
+	// wake the start was for (ADR 26-12-05-903 §1). Always true from an agent
+	// that has it; one from before sends none, and is sent no wakeAt, which
+	// its decoder would refuse.
+	WakeStarts bool `json:"wakeStarts"`
 	// FirstReport marks the one report this agent process sends at start,
 	// before it serves; its heartbeats leave it out. A server upgrading the
 	// pool counts a marked report received after it recorded the agent's
 	// in-place restart as the new agent's, though it lands before the
 	// restart returns (ADR 26-11-15-602 §2).
-	FirstReport           bool    `json:"firstReport,omitempty"`
-	Ready                 bool    `json:"ready"`
-	Schedulable           bool    `json:"schedulable"`
-	Degraded              bool    `json:"degraded"`
-	AvailableCPUVCPUs     float64 `json:"availableCpuVcpus"`
-	AvailableMemoryBytes  int64   `json:"availableMemoryBytes"`
-	AvailableStorageBytes int64   `json:"availableStorageBytes"`
-	Conditions            any     `json:"conditions,omitempty"`
+	FirstReport bool `json:"firstReport,omitempty"`
+	Ready       bool `json:"ready"`
+	Schedulable bool `json:"schedulable"`
+	// HealthConditions is what the agent checked of its own host, one typed
+	// condition per check, each with its own status and message (ADR
+	// 26-11-26-003). Schedulable is derived from them here; the server reads
+	// them only as signals: to repair a failed host, and to tell a create
+	// why the pool takes none.
+	HealthConditions      []poolhealth.Condition `json:"healthConditions,omitempty"`
+	Degraded              bool                   `json:"degraded"`
+	AvailableCPUVCPUs     float64                `json:"availableCpuVcpus"`
+	AvailableMemoryBytes  int64                  `json:"availableMemoryBytes"`
+	AvailableStorageBytes int64                  `json:"availableStorageBytes"`
+	Conditions            any                    `json:"conditions,omitempty"`
 }
 
 // SandboxState is one observation about one sandbox.
@@ -456,11 +484,15 @@ type SandboxStateRequest struct {
 	BootID     string    `json:"bootId"`
 	Sequence   int64     `json:"sequence"`
 	ReportedAt time.Time `json:"reportedAt"`
-	// Complete marks the periodic full sync: States is every sandbox this agent
-	// hosts, so a sandbox the control plane thinks is here and that States omits
-	// no longer has a container.
+	// Complete marks the periodic full sync: States and Unread together are
+	// every sandbox this agent hosts, so a sandbox the control plane thinks is
+	// here and that both omit no longer has a container.
 	Complete bool           `json:"complete"`
 	States   []SandboxState `json:"states"`
+	// Unread names the sandboxes a complete sync holds and could not read the
+	// state of (ADR 26-12-05-569 §1). Omitted when empty, so a server older
+	// than the field still takes every batch that has none.
+	Unread []string `json:"unread,omitempty"`
 	// Progress is always a delta and is unaffected by Complete, which describes
 	// States only.
 	Progress []SandboxProgress `json:"progress,omitempty"`

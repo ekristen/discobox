@@ -26,6 +26,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/discobox-ai/discobox/cli/internal/attention"
 	"github.com/discobox-ai/discobox/cli/internal/clipimage"
 	"github.com/discobox-ai/discobox/cli/internal/clipwatch"
 	"github.com/discobox-ai/discobox/cli/internal/keys"
@@ -76,6 +77,11 @@ type Model struct {
 	// probe, and statusSent the record last sent to it; see programstatus.go.
 	statusTerminal statusSupport
 	statusSent     string
+
+	// attributesOwed is the DA1 requests the terminal has not answered yet,
+	// and exitRounds how many the way out has asked; see queryreplies.go.
+	attributesOwed int
+	exitRounds     int
 
 	// The three things the window re-reads on the beat, each one at a time:
 	// the listing, the machine readout, and the credential inbox. See poll.
@@ -193,6 +199,12 @@ type Model struct {
 	// dismissed is the bands somebody has dismissed, per discobox, each with
 	// the occurrence it was dismissed on. See banner.go.
 	dismissed map[dismissal][]string
+
+	// attention is what each listed discobox was last seen waiting on, and
+	// attentionReads which of the reads that say so have landed: the bell
+	// rings for what is new once all have. See bell.go.
+	attention      attention.Seen
+	attentionReads attentionRead
 
 	// harnesses is the project's harnesses: the screen that manages them, and
 	// the listing the run options' harness choices are built from. It is read
@@ -636,7 +648,7 @@ func (m *Model) made() *Sandbox {
 // harnesses are read here rather than when their screen is opened because the
 // run options offer them as the harness to run.
 func (m *Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{textarea.Blink, probeProgramStatus(), m.loadSession(), m.refresh(), m.loadResources(), m.loadCredentialRequests(), m.loadHarnesses(), m.loadPools(), m.tick(), m.startShimmer()}
+	cmds := []tea.Cmd{textarea.Blink, m.probeProgramStatus(), m.loadSession(), m.refresh(), m.awaitListingChange(), m.loadResources(), m.loadCredentialRequests(), m.loadHarnesses(), m.loadPools(), m.tick(), m.startShimmer()}
 	// An attach opens on its workspace rather than on the prompt, from the row
 	// the command already has: waiting for the listing to come back would hold
 	// the attach behind a request it does not need. The listing is still read,
@@ -693,7 +705,11 @@ var listen = func(cmd tea.Cmd) tea.Cmd { return cmd }
 
 // refreshEvery is how often the listing is re-read. A sandbox's state changes
 // without anything here asking it to — it starts, it stops, an upgrade appears
-// — so the window follows the server rather than waiting to be told.
+// — so the window follows the server rather than waiting to be told. Where a
+// server streams its events, the data source decides what a beat costs: the
+// box in focus, the boxes an event marked, and a whole listing only now and
+// then (ADR 26-12-03-793); an event also wakes the window between beats
+// (awaitListingChange).
 const refreshEvery = 5 * time.Second
 
 // listingSlowAfter is how long a refresh may be out before the window says it
@@ -815,13 +831,48 @@ func (m *Model) refresh() tea.Cmd {
 	if !m.listPoll.start(m.now()) {
 		return nil
 	}
+	focus := m.listFocus()
 	return tea.Batch(
 		func() tea.Msg {
-			listing, err := m.ds.List(m.ctx)
+			listing, err := m.ds.List(m.ctx, focus)
 			return listLoadedMsg{listing: listing, err: err}
 		},
 		tick(listingSlowAfter, func(time.Time) tea.Msg { return listingSlowMsg{} }),
 	)
+}
+
+// listFocus is the box a listing reads afresh (DataSource.List): the open
+// workspace's box, or else the row under the list's cursor. It is the box
+// whose title, diff stat and ports somebody is reading, so it is the one
+// that must not wait for the data source's next whole listing.
+func (m *Model) listFocus() ListFocus {
+	if m.hasWorkspace() || m.wsOpening {
+		return ListFocus{Server: m.paneBox.Server, ID: m.paneBox.ID}
+	}
+	if s := m.list.current(); s != nil {
+		return ListFocus{Server: s.Server, ID: s.ID}
+	}
+	return ListFocus{}
+}
+
+// awaitListingChange waits for the data source to say the listing moved — an
+// event on a server's stream — and reads it then, rather than on the next
+// beat. It is a listener (listen): it waits by design, and is set again each
+// time it fires. A data source with nothing to tell it waits on the beat.
+func (m *Model) awaitListingChange() tea.Cmd {
+	changed := m.ds.ListingChanged()
+	if changed == nil {
+		return nil
+	}
+	ctx := m.ctx
+	return listen(func() tea.Msg {
+		select {
+		case <-changed:
+			return listingChangedMsg{}
+		case <-ctx.Done():
+			return nil
+		}
+	})
 }
 
 // loadResources rides the same beat as refresh but is its own command, so a
@@ -861,6 +912,10 @@ type resourcesLoadedMsg struct {
 }
 
 type tickMsg struct{}
+
+// listingChangedMsg is the data source saying the listing has moved since it
+// was read (awaitListingChange).
+type listingChangedMsg struct{}
 
 // listingSlowMsg comes due listingSlowAfter after a refresh went out, and says
 // nothing on its own: whether the refresh is still out is what decides.
@@ -945,6 +1000,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// whatever this message did, on whichever way out of here, a drop the
 	// panel no longer has the keys for is let go (syncFilesDrop).
 	defer m.syncFilesDrop()
+	// Every DA1 the window asks is counted, and every answer settles one,
+	// whichever asked it (queryreplies.go).
+	if isProbeSettled(msg) && m.attributesOwed > 0 {
+		m.attributesOwed--
+	}
+	// A window on its way out waits only for its terminal's answers.
+	if m.quit {
+		return m, m.updateExiting(msg)
+	}
 	// The terminal's answers to the program-status probe are the window's,
 	// not input for anything on screen.
 	if isProgramStatusReply(msg) {
@@ -1161,7 +1225,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.layout()
 		// Last, once the screen the listing leaves up is settled: the
 		// explainer waits for a screen with nothing else in front of it.
-		return tea.Batch(again, m.reportUnreachable(msg.listing.Unreachable, msg.listing.Newer), m.explainHarnessChangesIfOwed())
+		return tea.Batch(again, m.reportUnreachable(msg.listing.Unreachable, msg.listing.Newer), m.explainHarnessChangesIfOwed(), m.ringForAttention(attentionListing))
 
 	case bindingHistoryMsg:
 		return m.bindingHistoryLoaded(msg)
@@ -1187,7 +1251,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			return again
 		}
 		m.setCredentialRequests(msg.requests)
-		return tea.Batch(again, m.renewBySession(msg.requests))
+		return tea.Batch(again, m.renewBySession(msg.requests), m.ringForAttention(attentionRequests))
 
 	case secretRejectionsLoadedMsg:
 		// Nothing asks for this read but the beat, so a landed one is simply
@@ -1201,7 +1265,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			return nil
 		}
 		m.setSecretRejections(msg.rejections)
-		return nil
+		return m.ringForAttention(attentionRefusals)
 
 	case openRejectedMsg:
 		return m.openRejectedRemedy(m.currentBox())
@@ -1234,6 +1298,11 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case renewalSkippedMsg:
 		delete(m.renewing, msg.requestID)
 		return nil
+
+	case listingChangedMsg:
+		// One read however many events woke it: refresh is one at a time,
+		// and a change while one is out asks for exactly one more.
+		return tea.Batch(m.refresh(), m.awaitListingChange())
 
 	case tickMsg:
 		cmds := []tea.Cmd{m.reread(), m.tick()}
@@ -5095,6 +5164,7 @@ func (m *Model) helpText() string {
 		"      *  dirty      uncommitted changes, held only by the discobox.",
 		"                    Archiving now loses them",
 		"      ⇡  ready      clean committed work ahead of the spawn commit",
+		"         partial    clean, but a submodule is not checked out",
 		"         clean      as it was cut",
 		"         -          the agent has not reported yet",
 		"",

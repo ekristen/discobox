@@ -25,7 +25,7 @@ completion timestamp and require no backfill (ADR 26-10-23-948).
 | `Secret` | Project-scoped encrypted credential (`token` or `oauth`), and its `Routes`: where it may be sent, each route open or blocked (ADR 26-10-27-880). `SecretRoute` is `secretroute.Route`, stored as that package encodes it (hosts, methods, paths, a GraphQL or MCP block); `NormalizeRoutes` is the one write-side reading of a list. |
 | `SecretBinding` | The authorization (ADR 26-10-27-880 §1): a secret bound on a sandbox, harness config or project, for `use` in a variable, to `delegate`, or both, with routes that narrow the secret's, an expiry, and the delegate binding it was handed on under (`ParentID`). An addition (`Adds`, ADR 26-11-03-329) is a use on a sandbox, by sentinel, with or without expiry (ADR 26-11-04-270), that stacks on the plain binding of its variable. One plain use binding per target and variable beside any number of additions, one delegate binding per target and secret. |
 | `SecretBindingEvent` | Append-only history of a binding: created, updated, deleted or expired, by whom and why, with a snapshot (§6). |
-| `SecretRequest` | An agent's ask for a credential, through the agent credentials protocol: name, variable and lifetime, and its parts (ADR 26-11-02-022), `Use` and `Delegate`, each a `SecretRequestPart` with its resolved routes, the policies it was asked by (display only), its outcome and the binding approving it made or replaced, and for the use part whether it asked to add (`Add`) and how it was granted (`ApprovedAs`, ADR 26-11-03-329 §4); answered once, by a person or the requester's creator (`DecidedBy`, `DecidedAt`). |
+| `SecretRequest` | An agent's ask for a credential, through the agent credentials protocol: name, variable and lifetime, and its parts (ADR 26-11-02-022), `Use` and `Delegate`, each a `SecretRequestPart` with its resolved routes, the policies it was asked by (display only), its outcome and the binding approving it made or replaced, and for the use part whether it asked to add (`Add`) and how it was granted (`ApprovedAs`, ADR 26-11-03-329 §4); answered once, by a person or the requester's creator (`DecidedBy`, `DecidedAt`), a denial with the answerer's `Message` to the box, if any (`DenialMessage` checks it). `HostTrustRequest`, `AdoptionRequest` and `APIAccessRequest` record the same three. |
 | `SecretRefreshRequest` | An ask for a new value of a token (ADR 26-09-25-122 §4): one open per secret, answered or dismissed. |
 | `SandboxInventory` | What a sandbox's list reads last answered — execs, services, tools, each terminal's visible screen — as its sandbox agent posted it, one row per sandbox, sealed, deleted with the sandbox (ADR 26-10-11-657). Kept off the `Sandbox` row so no listing loads it. |
 | `SandboxSecret` | A sandbox's sentinel for one variable, materialized from the binding that delivers it there (`BindingID`); injected into its sandbox and registered with its proxy with that binding's grant and one for each addition stacking on it (ADR 26-11-03-329 §3). |
@@ -33,7 +33,7 @@ completion timestamp and require no backfill (ADR 26-10-23-948).
 | `ProjectGateway` | A gateway every discobox of the project is routed through by its pool's proxy (ADR 26-10-16-470): addressed by `name`, its `match` unique in the project, stored as `gateway.Normalize` writes it. A header value from the server's environment is stored as the variable's name, never its value. `managed_by` is `config` for one the server configuration file keeps (ADR 26-10-17-271), which alone may take a value from the environment, and `api` for the API's. |
 | `ProjectSkillsSource` | One skills repository (`url`, `ref`, `directory`) every discobox of the project is created with, in the order added. The creating client copies the list into its create request; the server never adds it to one (ADR 26-10-14-894). |
 | `Peer` | Machine permitted to connect to this server, keyed by peer ID (ADR 0095). Not project-scoped. |
-| `SandboxEvent` | One change of a sandbox's state on the project's event stream (ADR 26-10-29-316): its `Seq`, the stream's ID, in commit order; its type; and its data, a `SandboxEventData` snapshot of the sandbox's existence, power and program state. Written by the store with the change; the sandbox's latest (`Sandbox.EventSeq`) is kept while the sandbox exists, the rest for 24 hours. |
+| `SandboxEvent` | One change of a sandbox's state on the project's event stream (ADR 26-10-29-316): its `Seq`, the stream's ID, in commit order; its type; and its data, a `SandboxEventData` snapshot of the sandbox's existence, power and program state, its last out-of-memory kill (`Sandbox.LastOOMKill`, ADR 26-12-01-242 §3), and what raises a console band on it: its pending approvals, the refusals shown on it and its offered harness change (ADR 26-12-02-358). Written by the store with the change; the sandbox's latest (`Sandbox.EventSeq`) is kept while the sandbox exists, the rest for 24 hours. |
 | `SandboxEventLog` | The event stream's one row: `Head`, the last `Seq` handed out, whose row lock orders the events, and `PrunedThrough`, the highest retention removed. |
 | `Job` | Non-persisted, read-only API view of a pending reconcile mark. |
 
@@ -232,6 +232,7 @@ erDiagram
         string platform
         bool ready
         bool schedulable
+        json healthConditions
         bool degraded
     }
 
@@ -257,20 +258,42 @@ The pool agent reports three scheduling-relevant booleans directly on the pool
 row:
 
 - `ready`: the pool host/runtime is healthy.
-- `schedulable`: the pool is willing to accept new sandbox work.
+- `schedulable`: the pool is willing to accept new sandbox work. The agent
+  derives it from its health conditions; the server never does.
 - `degraded`: the pool is impaired and should be used only as fallback
   capacity. Stored and served; placement does not read it. The agent sets
   it, with `schedulable` false, when its host can't write its disk.
 
-The agent also reports `available*` capacity and a `conditions` JSON
-document. Both are for display and diagnostics, and the control plane
-doesn't interpret either for scheduling. One condition is read:
-`conditions.host` (`{status: ready}`, or
-`{status: failed, reason, since}`, `Pool.HostFailure`). A failed host
-that lasts past its bound is repaired by the pool reconciler
-([ADR 26-12-01-798](../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
-§5). The agent's `schedulable` false is what keeps the host out of
-placement. Placement is a gate, not a search (`Store.SchedulablePoolForSandbox`):
+Beside them it reports `healthConditions`
+([ADR 26-11-26-003](../../../docs/adr/26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)):
+one typed condition per thing it checks of its own host, each with its own
+`status`, `message` and `since` (`pkg/poolhealth`). Two kinds of state, two
+conditions: `disk` `low` is a hold (the host is healthy, and takes no new
+box until space is freed), and `host` `failed` is a failure (the host can't
+write its disk, and the reconciler repairs it,
+[ADR 26-12-01-798](../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
+§5, through `Pool.HostFailure`).
+
+The agent also reports `available*` capacity and an opaque `conditions` JSON
+blob for display and diagnostics. The control plane also reads the edge
+credential verdict.
+
+- `conditions.sandboxEdge` (`{status: accepted, expires}`, or
+  `{status: refused, expires, since, reason}`, `Pool.SandboxEdgeRefusal`):
+  what the agent's probe of its edge made of the credential its sandboxes
+  are handed, named by its expiry and never its token. A refusal marks the
+  pool for a reconcile, which places a new credential
+  ([discovm](../../providers/discovm/DESIGN.md),
+  [ADR 26-12-01-339](../../../docs/adr/26-12-01-339-a-pool-probes-its-edge-with-its-sandboxes-credential-and-a-refusal-is-renewed-and-shown.md)
+  §4).
+
+It never decides placement from resource figures it is sent. A pool (or box)
+that observes a condition that should stop work judges it itself and pushes
+back with a typed signal, which the control plane obeys: the agent's
+`schedulable: false`, which keeps the pool out of placement, and the health
+conditions that say why. A create on a ready pool in service that isn't
+schedulable fails at once with the messages of its conditions that aren't
+ok. Placement is a gate, not a search (`Store.SchedulablePoolForSandbox`):
 the sandbox's pool must be unrevoked, desired `present`, currently healthy,
 and schedulable. `Pool.Health` derives health from `StatusReportedAt` and the
 startup epoch `HealthCheckStartedAt`; `IsReady` is the shared runtime gate.
@@ -278,7 +301,8 @@ The nullable timestamps are additive schema changes and preserve old observation
 `ReconciledAt` separately dates the last settled runtime attempt, so a startup
 wait can distinguish a previous-run error from a new failure without using
 telemetry's `UpdatedAt`.
-`services.PoolToAPI` masks stale flags without altering the stored report.
+`services.PoolToAPI` masks stale flags, and the health conditions of a pool
+not ready and in service, without altering the stored report.
 See [pool health](../resources/pools/DESIGN.md#health-is-independent-of-runtime-reconciliation). No capacity is gated; sandboxes share the pool's CPU, memory,
 and storage with no per-sandbox reservation (ADR 0029 §2): a sandbox's size
 is a limit its pool applies, never a reservation (ADR 26-11-23-445 §7). Pending/registering runtimes remain gated during image

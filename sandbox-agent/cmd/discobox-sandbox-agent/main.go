@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -35,6 +36,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/monitors"
 	"github.com/discobox-ai/discobox/sandbox-agent/monitors/builtin"
 	"github.com/discobox-ai/discobox/sandbox-agent/nestedbridge"
+	"github.com/discobox-ai/discobox/sandbox-agent/primaryrun"
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
 	"github.com/discobox-ai/discobox/sandbox-agent/proxyenv"
 	"github.com/discobox-ai/discobox/sandbox-agent/server"
@@ -50,7 +52,7 @@ import (
 // discobox-access is not one: it is a client of a portable protocol and stays
 // its own binary (access/DESIGN.md).
 var personalities = map[string]func(args []string) int{
-	"discobox-primary-run":  runPrimary,
+	"discobox-primary-run":  primaryrun.Run,
 	"discobox-hook-publish": runHookPublish,
 	"discobox-ca-anchor":    runCAAnchor,
 	"discobox-power":        runPower,
@@ -95,6 +97,13 @@ func run(name string, args []string) int {
 	// 26-10-22-499 §2).
 	if len(args) > 0 && args[0] == files.HelperCommand {
 		return files.RunHelper(os.Stdin, os.Stdout)
+	}
+	if len(args) == 2 && args[0] == execs.UnixDialCommand {
+		if err := execs.RunUnixDialHelper(args[1]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
 	}
 	if len(args) > 0 && args[0] == "proxy-bridge" {
 		return runProxyBridge(args[1:])

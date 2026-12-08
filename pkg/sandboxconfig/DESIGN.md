@@ -53,7 +53,11 @@ control plane's resolved harness config.
   a source delivered before that, whose `origin` is the pool and whose
   `UpstreamURL` is a remote named `upstream`. `UpstreamRef` is the pool's copy
   of the source's branch either way — `refs/remotes/discobox/<branch>` or
-  `refs/remotes/origin/<branch>` — which a client's push moves. `SourceMaterializedMarker`
+  `refs/remotes/origin/<branch>` — which a client's push moves. `RemoteURLSource`
+  marks a source named by its remote URL rather than delivered from a client's
+  directory, whose submodules no client delivered: the agent reports each as
+  `remote_source` instead of looking for it in the cache (absent from an older
+  pool, which reads as a local source). `SourceMaterializedMarker`
   is the file inside a checkout's `.git` that says it has been materialized
   once; the sandbox agent, which materializes every source, reads it first and
   writes it last (a pool wrote an empty one, before the sandbox cloned its own). `Git` is authorship,
@@ -63,7 +67,8 @@ control plane's resolved harness config.
   `GitIdentity.Configured` is the one "was any given" test.
   `User` (an alias of `sandboxuser.User`) records the
   request verbatim — every field optional, names unresolved, a wholly empty
-  `User` meaning the image's own account — because only the sandbox can resolve
+  `User` meaning the image's own account (which sandbox create never records
+  on Linux: it records its default account there, ADR 26-11-19-859) — because only the sandbox can resolve
   it ([ADR 0025](../../docs/adr/0025-the-sandbox-user-is-one-contract-resolved-inside-the-sandbox.md)). Its `Image` is the
   resolved image identity the pool host launched, not the mutable reference it
   was asked for; `Effective` drops it, so it survives only in `_provenance` as
@@ -242,7 +247,11 @@ See [ADR 0055](../../docs/adr/0055-a-delivered-source-settles-before-its-sandbox
 Secret values (resolved sentinels) are excluded from `Document` entirely —
 see `docs/adr/0012-sandbox-config-is-three-attribute-owned-layers.md` §3.
 They travel in the runtime-config document's `SecretEnv` (sentinels only), which
-the sandbox agent writes to `/run/discobox/secrets/secrets.json`. Only the
+the sandbox agent writes to `/run/discobox/secrets/secrets.json`. Beside it,
+`SecretMetadata` says per variable what its credential was recorded to be
+(scopes and plan, never the credential; ADR 26-12-03-730), written to
+`SecretMetadataFile` before `secrets.json`. The pool sends it only to a sandbox
+whose status advertised `secretMetadata`. Only the
 harness's secret declarations ride the image layer (`ImageLayer.Secrets`), and
 the sandbox reads them for `Delivery` alone: a file-delivered secret must not
 also be exported as an env var.
@@ -254,6 +263,15 @@ credentials endpoint over its own mTLS link, and keeps each value at
 `RawSecretPath` under `RawSecretsDir` on its own `/run`.
 `RawDeliveryEnv`/`RawDeliveryFile` say whether the variable holds the value
 or that path.
+
+`RuntimeEnvVar` names the variables no credential is delivered in, because
+the discobox's own processes run on them (#1545): `PATH`, `HOME`, `SHELL`,
+`USER`, `LANG` and the like, `LD_*` and `DYLD_*`, every proxy and CA-bundle
+variable the pool sets, the discobox's own address, endpoints and
+`DISCOBOX_USER_*`, and the Windows counterparts, in any case. The server
+refuses a binding, an ask or a harness secret in one, and does not deliver one
+stored before. Tests in `pool-agent/proxyagent` and `sandbox-agent/boot` hold
+what the pool sets and what sudo keeps to it.
 
 ## Runtime config
 

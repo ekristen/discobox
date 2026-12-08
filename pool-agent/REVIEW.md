@@ -70,6 +70,22 @@ the first create.
   and the sandbox agent starts every exec where `sandbox.json` says
   (`sourceStartDirectory`, ADR 26-10-15-664 §3) (#234, ADR 26-10-15-417).
 
+## A source's target is read again on every render
+
+- **A change to how a create's paths are read moves existing sandboxes.**
+  The pool keeps no record of where it placed a source: `sandboxSources` and
+  `normalizeSandboxConfig` read each target from the stored create request
+  every time a sandbox is rendered (a machine rebuilt on a pin move, a
+  container rebuilt on drift). Change what `sandboxpath.Rooted` accepts, or
+  how a reference key or destination becomes a target, and every existing
+  sandbox the change touches has its source re-placed at its next render. A
+  container follows (its checkout is kept by slug), but its start directory
+  moves; a machine keeps a source on its data root by target path
+  (`machineSourceDir`), so the new target comes up as a fresh checkout and the
+  old one's work stays on the disk, unmounted. Say in the PR which sandboxes
+  move. #1630 did this on purpose: a directory with a space had been placed at
+  the working root, and the owner chose to let such sandboxes move.
+
 ## Nothing is written into a sandbox after create
 
 The pool's writes into a sandbox's config volume are the bootstrap, before
@@ -304,6 +320,29 @@ image declares `VOLUME`s for container-runtime state (ADR 26-11-23-993 §§2–3
 so each such container has anonymous volumes, and a removal without it leaks
 them. Never carry them to a replacement: runtime state is a cache, and a
 replaced container starts with none.
+
+## A dead container is not a container with no layer
+
+Never read Docker's `dead` (or `removing`) as "its layer is gone". A removal
+marks the container dead, on disk, before it releases the layer, and a failed
+release gives the layer back and leaves it dead. Skipping what a removal keeps
+(the working-root stash) on the state alone loses the box's work. Excuse only
+a read that failed on such a container. A read can fail every time on a
+container whose layer did go (a daemon restart registers it again with none;
+#1886): something that must succeed before a removal can then never succeed.
+
+## A container is stopped through `stopWaitingOutExit`
+
+In `sandboxruntime`, stop a sandbox's container only through `stopContainer`,
+and any other container it stops (a snapshot build's) through
+`stopWaitingOutExit`, never a bare `ContainerStop`. (`provisioner`'s
+`ContainerGuest.Shutdown` is a bare stop the agent never calls: a container
+guest's taker stops it, never the guest itself.) Why: Docker fails a stop whose kill's exit event
+is late (a box running nested compose, #1709; a build doing so, #1716) though
+the container exits moments later, and a bare stop returns that failure: a
+sandbox's with `stopping` already published, a build's as its failure.
+`stopWaitingOutExit` waits the exit out; `stopContainer` also reports what
+Docker then shows.
 
 ## A sandbox's proxy record
 
@@ -735,6 +774,31 @@ from the snapshot that never answers is replaced by a fresh root
 (`remakeOnFreshRoot`), since its volume holds the sandbox's work whether or
 not the root ever answered.
 
+## A driver call that outlives its caller
+
+- **A machine's stop or removal goes through `driveDown`**, never a bare
+  `engine.Stop` or `engine.Remove` under the power lock. Why: a driver that
+  ignores its context (archil's kill, disco-vm's background-context shutdown)
+  held a box's power lock for 47 minutes, and every retry of its archive
+  queued behind it (ADR 26-12-02-430).
+- **A new driver call on a sandbox's machine waits for an abandoned one**
+  (`awaitSandboxMachine`) when it starts, resumes, freezes or makes the
+  machine. Why: an abandoned stop may still land on a machine started after
+  it.
+- **An abandoned call is marked in the lock tree, not only in this
+  process's memory** (`<machine>.abandoned`, `handover.Mark`). Why: a
+  handover's old agent lets go of the power lock with its abandoned stop
+  still running, and the new agent must see it before it starts the machine.
+- **Every stop site through `driveDown` checks `ctx.Err()` before it trusts a
+  state read under that context** (`stopMachine`, the in-place restart in
+  `startLocked`). Why: a driver may answer a cancelled read with what it last
+  knew (disco-vm's fake driver reads stopped), which made an abandoned stop
+  read as done and let a start follow it. The second site was missed once.
+- **Waiting on an abandoned call ends with the caller's context, as an
+  error that wraps it**, never as a refusal. Why: the server settles a
+  teardown the agent refuses as `failed`, and retries one it gets no answer
+  to (ADR 26-11-24-783 §2).
+
 ## The API on an ingress URL
 
 - The agent's API is on its machine's ingress URL, which may be on the
@@ -747,7 +811,8 @@ not the root ever answered.
   tunnel path that reaches anything not behind that mTLS is a finding; every operation of
   the generated API has a scope in `requiredPoolOperationScope`, and an
   operation added without one is reachable with any token minted for the
-  pool. A request proxied into a sandbox never carries the token that
+  pool (`TestEveryPoolOperationRequiresAScope` walks the generated names; a
+  route shipped without one twice). A request proxied into a sandbox never carries the token that
   authorized the hop (`sandboxProxy` drops `Authorization` but the sandbox
   agent's own). Why: code in a sandbox could otherwise replay the control
   plane's token at the pool's URL.
@@ -933,6 +998,14 @@ the pool and checked in `server/providers/poolruntime`'s `poolAgentClient`.
 `upstreamUrl` went out ungated once, and `defaultBranch` and a pool-sync's
 `knownPoolsAgeMs` nearly did (#245, #1643).
 
+An opt-in setting a pool turns on, such as `profiling`, is written only while
+it is on, so a pool that never sets it keeps starting on an older agent. One
+that sets it on a pool pinned to such an agent stops that pool until it is
+turned off; say so where its user reads about the setting (the OpenAPI
+description and the CLI flag's help) as well as in `pool-agent/DESIGN.md`
+"Runtime Observability", since a diagnostic switch taking a pool down is not
+what its user expects.
+
 ## Image reclamation (`imagereap`)
 
 - A stamp's order only ranks the images stamped together. An image that
@@ -1036,7 +1109,12 @@ tracked in #1699, not a pattern to copy.
   take it from `handover.Listeners` by that name, and bind only when it was
   not passed. Why: a listener a process binds itself is one a new process
   beside it cannot serve, so a handover cuts it, and a restart refuses what
-  arrives while it is down (ADR 26-11-26-536 §4).
+  arrives while it is down (ADR 26-11-26-536 §4). The one exception is a
+  process's profiling listener (`pprofserve`, ADR 26-11-24-418): it is bound
+  by the active process, once it holds its active lock, and closed with its
+  token before it lets go. Why: a profile and its token are one process's, so
+  a socket two processes share would serve the wrong one's, and a profile cut
+  by a handover is only a diagnostic lost.
 - **What runs once per pool runs on the loops context** (`untilDrained`):
   a reporter, a poll, a reaper, a sweep. Why: a draining agent runs none of
   them, or two agents report and reap at once.

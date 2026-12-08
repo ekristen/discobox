@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/files"
 	"github.com/discobox-ai/discobox/sandbox-agent/intake"
 	"github.com/discobox-ai/discobox/sandbox-agent/meta"
+	"github.com/discobox-ai/discobox/sandbox-agent/oomwatch"
 	"github.com/discobox-ai/discobox/sandbox-agent/ports"
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
 	"github.com/discobox-ai/discobox/sandbox-agent/rawsecrets"
@@ -48,7 +50,11 @@ type handler struct {
 	sources           []sandboxconfig.Source
 	execUser          *execs.User
 	ports             *ports.Watcher
-	autostop          *autostop.Policy
+	// oomKills records the kernel's out-of-memory kills in the sandbox (ADR
+	// 26-12-01-242 §2). Nil on darwin, which has neither cgroups nor the
+	// kernel log they are read from.
+	oomKills *oomwatch.Watcher
+	autostop *autostop.Policy
 	// meta is the sandbox's meta file (ADR 0136), nil when the sandbox user's
 	// home did not resolve.
 	meta *meta.File
@@ -145,12 +151,9 @@ func (h *handler) resolveExecID(ctx context.Context, execID string) (string, err
 		}
 		return exec.ID, nil
 	}
-	if exec, ok := h.execs.Get(execID); ok && terminal.HarnessID(exec) != "" {
-		switch exec.Status {
-		case execs.StatusExited, execs.StatusFailed, execs.StatusLost:
-			if _, err := h.terminals.Revive(ctx, execID); err != nil {
-				return "", err
-			}
+	if exec, ok := h.execs.Get(execID); ok && terminal.HarnessID(exec) != "" && exec.Status.Ended() {
+		if _, err := h.terminals.Revive(ctx, execID); err != nil {
+			return "", err
 		}
 	}
 	return execID, nil
@@ -578,14 +581,14 @@ func (h *handler) ListHarnessHooks(ctx context.Context, params sandboxapi.ListHa
 }
 
 // WaitSandboxAgentStatus answers with the version of what wakes the pool — the
-// listening ports, the harness configuration capture, and the state of the
-// box's provisioning and its features — holding a caller that names the
-// current one until any changes (ADR 26-11-03-815 §2, ADR 26-11-09-062, ADR
-// 26-11-11-560 §6). The hold is the agent's to bound, and the request's context
+// listening ports, the harness configuration capture, the state of the box's
+// provisioning and its features, and its out-of-memory kills — holding a
+// caller that names the current one until any changes (ADR 26-11-03-815 §2,
+// ADR 26-11-09-062, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3). The hold is the agent's to bound, and the request's context
 // ends it early when the pool hangs up. The field keeps its ports name so a
 // pool and agent upgraded apart still read each other.
 func (h *handler) WaitSandboxAgentStatus(ctx context.Context, params sandboxapi.WaitSandboxAgentStatusParams) (*sandboxapi.SandboxAgentStatusWaitResponse, error) {
-	version := statuswait.Wait(ctx, params.After.Or(""), statuswait.Hold, h.ports.Changes(), h.terminals.HarnessConfigChangeSignal(), h.provision.Changes())
+	version := statuswait.Wait(ctx, params.After.Or(""), statuswait.Hold, h.ports.Changes(), h.terminals.HarnessConfigChangeSignal(), h.provision.Changes(), h.oomKills.Changes())
 	return &sandboxapi.SandboxAgentStatusWaitResponse{PortsVersion: version}, nil
 }
 
@@ -602,7 +605,27 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	if h.terminals != nil {
 		terminals = h.terminals.List()
 	}
-	sessions := agentstatus.ComputeSessionStatus(terminals)
+	// The meta file is read on every poll, like git status: it is the system
+	// of record and the agent in the sandbox edits it directly, so this report
+	// is how an edit made in here reaches the control plane's copy (ADR 0136).
+	// A file that does not read reports why instead of empty meta, which the
+	// control plane would take as the description cleared and every tag
+	// removed. It is read before the sessions, whose primary is blocked while
+	// its tags say the box is waiting (ADR 26-12-04-064 §3); a file that does
+	// not read says nothing of waiting.
+	var (
+		meta     sandboxmeta.Meta
+		metaErr  string
+		taggedAt time.Time
+	)
+	if h.meta == nil {
+		metaErr = "meta is unavailable: the sandbox user's home did not resolve"
+	} else if current, tagged, err := h.meta.Read(); err != nil {
+		metaErr = err.Error()
+	} else {
+		meta, taggedAt = current, tagged
+	}
+	sessions := agentstatus.ComputeSessionStatus(terminals, meta.Tags, taggedAt)
 	if h.terminals != nil {
 		for i := range sessions {
 			sessions[i].CurrentHarnessID = h.terminals.CurrentHarnessID()
@@ -616,6 +639,11 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 		Sessions:   make([]sandboxapi.SandboxAgentSessionStatus, 0, len(sessions)),
 		Ports:      make([]sandboxapi.SandboxAgentListeningPort, 0, len(listening)),
 		Resources:  sandboxAgentResourceUsage(h.resourceSampler.Sample(ctx)),
+	}
+	if metaErr != "" {
+		response.MetaError = sandboxapi.NewOptString(metaErr)
+	} else {
+		response.Meta = sandboxapi.NewOptSandboxMeta(sandboxAgentMeta(meta))
 	}
 	if h.terminals != nil {
 		preview := h.terminals.HarnessConfigStatus()
@@ -634,19 +662,6 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	if state, ok := h.autostop.Status(); ok {
 		response.Autostop = sandboxapi.NewOptSandboxAgentAutostopStatus(sandboxAgentAutostopStatus(state))
 	}
-	// The meta file is read on every poll, like git status: it is the system
-	// of record and the agent in the sandbox edits it directly, so this report
-	// is how an edit made in here reaches the control plane's copy (ADR 0136).
-	// A file that does not read reports why instead of empty meta, which the
-	// control plane would take as the description cleared and every tag
-	// removed.
-	if h.meta == nil {
-		response.MetaError = sandboxapi.NewOptString("meta is unavailable: the sandbox user's home did not resolve")
-	} else if current, _, err := h.meta.Read(); err != nil {
-		response.MetaError = sandboxapi.NewOptString(err.Error())
-	} else {
-		response.Meta = sandboxapi.NewOptSandboxMeta(sandboxAgentMeta(current))
-	}
 	// The revision rides the poll the pool already runs, which is how it
 	// converges on what was applied rather than on what it sent (ADR 0126 §3).
 	if h.runtimeConfig != nil {
@@ -658,6 +673,12 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	// their values, so the pool may name them in a document (ADR
 	// 26-10-27-840).
 	response.RawSecrets = sandboxapi.NewOptBool(true)
+	// It takes the per-variable secret metadata too, so the pool may send it
+	// (ADR 26-12-03-730).
+	response.SecretMetadata = sandboxapi.NewOptBool(true)
+	if kills, ok := sandboxAgentOOMKills(h.oomKills.Kills(), terminals); ok {
+		response.OomKills = sandboxapi.NewOptSandboxAgentOOMKills(kills)
+	}
 	// The box's provisioning rides it too, so the console shows a feature
 	// still provisioning without entering the box (ADR 26-10-16-423 §6).
 	if h.provision != nil {
@@ -745,6 +766,7 @@ func sandboxAgentAutostopStatus(in autostop.State) sandboxapi.SandboxAgentAutost
 		return out
 	}
 	out.Idle = sandboxapi.NewOptBool(in.Idle)
+	out.Blocked = sandboxapi.NewOptBool(in.Blocked)
 	if !in.PrimaryExitedAt.IsZero() {
 		out.PrimaryExitedAt = sandboxapi.NewOptDateTime(in.PrimaryExitedAt)
 	}
@@ -808,13 +830,41 @@ func (h *handler) ReprovisionSandbox(context.Context, sandboxapi.ReprovisionSand
 
 // ResumeSandboxAutostop is the pool telling the sandbox it thawed it from a
 // suspend (ADR 26-10-16-420 §4): the wakes now due are set aside as a boot sets
-// them aside.
-func (h *handler) ResumeSandboxAutostop(_ context.Context, _ sandboxapi.ResumeSandboxAutostopParams) (*sandboxapi.SandboxAutostopResumption, error) {
-	wakes, err := h.autostop.Resumed()
+// them aside — due by the wake the thaw's start was made for, when the body
+// names one, as well as by the sandbox's own clock (ADR 26-12-05-903 §2).
+func (h *handler) ResumeSandboxAutostop(_ context.Context, req sandboxapi.OptSandboxAutostopResumeRequest, _ sandboxapi.ResumeSandboxAutostopParams) (*sandboxapi.SandboxAutostopResumption, error) {
+	var wakeAt time.Time
+	if body, ok := req.Get(); ok {
+		wakeAt = body.WakeAt.Or(time.Time{})
+	}
+	wakes, err := h.autostop.Resumed(wakeAt)
 	if err != nil {
 		return nil, err
 	}
 	return &sandboxapi.SandboxAutostopResumption{Wakes: wakes}, nil
+}
+
+// WokenSandboxAutostop is the pool telling the sandbox that the start which
+// booted it was made for the wake at wakeAt (ADR 26-12-05-903 §3): every wake
+// still pending that is due by it is taken, and handed to the primary's
+// launch while that launch has not happened, or kept for the next start.
+func (h *handler) WokenSandboxAutostop(_ context.Context, req *sandboxapi.SandboxAutostopWakeRequest, _ sandboxapi.WokenSandboxAutostopParams) (*sandboxapi.SandboxAutostopWaking, error) {
+	handedOver := false
+	wakes, err := h.autostop.Woken(req.WakeAt, func(paths []string) bool {
+		if h.terminals == nil {
+			return false
+		}
+		handedOver = h.terminals.HandWake(paths)
+		return handedOver
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := &sandboxapi.SandboxAutostopWaking{Wakes: wakes}
+	if len(wakes) > 0 {
+		out.HandedOver = sandboxapi.NewOptBool(handedOver)
+	}
+	return out, nil
 }
 
 // sandboxAgentListeningPort carries one port onto the wire.
@@ -905,6 +955,34 @@ func sandboxAgentResourceUsage(in resources.Usage) sandboxapi.OptSandboxAgentRes
 	return sandboxapi.NewOptSandboxAgentResourceUsage(out)
 }
 
+// sandboxAgentOOMKills is the out-of-memory kills the status reports: none
+// while there have been none. The exec a kill was in is reported as its
+// terminal only when it is one; a one-shot command is not.
+func sandboxAgentOOMKills(in oomwatch.Kills, terminals []execs.Exec) (sandboxapi.SandboxAgentOOMKills, bool) {
+	if in.Count <= 0 || in.Last == nil {
+		return sandboxapi.SandboxAgentOOMKills{}, false
+	}
+	last := sandboxapi.SandboxAgentOOMKill{At: in.Last.At}
+	if in.Last.Command != "" {
+		last.Command = sandboxapi.NewOptString(in.Last.Command)
+	}
+	if in.Last.PID > 0 {
+		last.Pid = sandboxapi.NewOptInt64(in.Last.PID)
+	}
+	if in.Last.ExecID != "" && slices.ContainsFunc(terminals, func(exec execs.Exec) bool {
+		return exec.ID == in.Last.ExecID && terminal.HarnessID(exec) != ""
+	}) {
+		last.TerminalId = sandboxapi.NewOptString(in.Last.ExecID)
+	}
+	if in.Last.Limit != "" {
+		last.Limit = sandboxapi.NewOptSandboxAgentOOMKillLimit(sandboxapi.SandboxAgentOOMKillLimit(in.Last.Limit))
+	}
+	if in.Last.LimitBytes > 0 {
+		last.LimitBytes = sandboxapi.NewOptInt64(in.Last.LimitBytes)
+	}
+	return sandboxapi.SandboxAgentOOMKills{Count: in.Count, Last: last}, true
+}
+
 func sandboxAgentGitSourceStatus(in agentstatus.GitSourceStatus) sandboxapi.SandboxAgentGitSourceStatus {
 	out := sandboxapi.SandboxAgentGitSourceStatus{
 		Slug:       in.Slug,
@@ -941,6 +1019,16 @@ func sandboxAgentGitSourceStatus(in agentstatus.GitSourceStatus) sandboxapi.Sand
 	}
 	if in.Error != "" {
 		out.Error = sandboxapi.NewOptString(in.Error)
+	}
+	for _, sub := range in.UninitializedSubmodules {
+		wire := sandboxapi.SandboxAgentUninitializedSubmodule{
+			Path:   sub.Path,
+			Reason: sandboxapi.SandboxAgentUninitializedSubmoduleReason(sub.Reason),
+		}
+		if sub.Error != "" {
+			wire.Error = sandboxapi.NewOptString(sub.Error)
+		}
+		out.UninitializedSubmodules = append(out.UninitializedSubmodules, wire)
 	}
 	return out
 }

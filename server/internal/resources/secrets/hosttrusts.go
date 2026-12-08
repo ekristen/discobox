@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
+
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -177,7 +179,14 @@ func (s *Service) ApproveTrustRequest(ctx context.Context, projectID, requestID 
 		GrantedBy: principal.Actor(),
 		RequestID: req.ID,
 	}
-	if err := s.store.ApproveHostTrustRequest(ctx, req, trust); err != nil {
+	req.DecidedBy = principal.Actor()
+	err = s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		if err := txStore.ApproveHostTrustRequest(ctx, req, trust); err != nil {
+			return err
+		}
+		return s.markAnsweredTx(ctx, txStore, txDB, projectID, req.SandboxID)
+	})
+	if err != nil {
 		if errors.Is(err, store.ErrGenerationConflict) {
 			return nil, apperrors.NewStatusError(http.StatusConflict, "trust request was answered by someone else")
 		}
@@ -186,7 +195,13 @@ func (s *Service) ApproveTrustRequest(ctx context.Context, projectID, requestID 
 	return req, nil
 }
 
-func (s *Service) DenyTrustRequest(ctx context.Context, projectID, requestID string) error {
+// DenyTrustRequest denies a pending trust request, with the answerer's message
+// to the sandbox that asked, if any (ADR 26-12-04-993).
+func (s *Service) DenyTrustRequest(ctx context.Context, projectID, requestID, message string) error {
+	message, err := services.DenialMessage(message)
+	if err != nil {
+		return err
+	}
 	req, err := s.store.GetHostTrustRequest(ctx, projectID, requestID)
 	if err != nil {
 		return apperrors.NotFound(err, "trust request not found")
@@ -194,8 +209,19 @@ func (s *Service) DenyTrustRequest(ctx context.Context, projectID, requestID str
 	if req.Status != model.HostTrustRequestStatusPending {
 		return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("trust request is already %s", req.Status))
 	}
+	principal, _ := auth.PrincipalFromContext(ctx)
+	now := time.Now().UTC()
 	req.Status = model.HostTrustRequestStatusDenied
-	if err := s.store.UpdateHostTrustRequestIfPending(ctx, req); err != nil {
+	req.DecidedBy = principal.Actor()
+	req.DecidedAt = &now
+	req.Message = message
+	err = s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		if err := txStore.UpdateHostTrustRequestIfPending(ctx, req); err != nil {
+			return err
+		}
+		return s.markAnsweredTx(ctx, txStore, txDB, projectID, req.SandboxID)
+	})
+	if err != nil {
 		if errors.Is(err, store.ErrGenerationConflict) {
 			return apperrors.NewStatusError(http.StatusConflict, "trust request was answered by someone else")
 		}

@@ -370,6 +370,15 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   included. That coincidence is what the rules must not rely on, so
   reproducing it hides the bug.
 
+## Testing a terminal wait
+
+- **A test of what `discobox wait` sees goes through the wait route with the
+  point the CLI sends** (`fromLastInput`, `TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt`
+  in `server/terminal_io_test.go`), not only through the shim with a `Since`
+  set before the exec started. The route chooses the point; a shim test that
+  picks an earlier one passes while the CLI's wait, counting from later, holds
+  forever on a report made before it (#1889).
+
 ## Testing a resumable attach
 
 - **A test that waits on `Delivery.Positions` keeps the attach drained the
@@ -583,8 +592,12 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   and `wireMachineBoot`'s `wireVolumes`, do the same in the data root the
   user writes, at every boot and onto a fresh root too, and `moveIn` renames
   what a path held into a directory there. The autostop wake hand-over
-  (`TakeDueWakes`, `Resumed`) renames, as root, out of `~/.discobox/wake/`
-  and its `.next/` into `.done/`, every one a path the user can make a link.
+  (`TakeDueWakes`, `Resumed`, `Woken`) renames, as root, out of
+  `~/.discobox/wake/` and its `.next/` into `.done/`, and `Woken` on out of
+  `.done/` into `.next/` (ADR 26-12-05-903 §3), and a blocked power-down's note
+  (`writeBlockedNote`) makes the wake directory and writes into `.next/` as
+  root (through an `os.Root`, which still follows a link planted at the wake
+  directory itself), every one a path the user can make a link.
   That crosses nothing
   only because boot gives the sandbox user passwordless sudo. A change that
   offers a box without it must make all of them refuse links race-free first
@@ -592,6 +605,12 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   review of ADR 26-11-01-692 found `ensureHomeTarget` checks each component
   before it makes the next, and `wireSources` follows links; the machine's
   wiring replays a link planted on its volume at every boot.
+- **A submodule's `.git` file is written last.** `UninitializedSubmodules`
+  drops any path whose `.git` exists, so one written before its fetch or
+  checkout succeeds turns a failed submodule into one that reads as brought
+  in. Fetch and configure through `--git-dir`, write the file, and remove it
+  if the checkout fails. Paths and names come from the tree and
+  `.gitmodules`, anyone's: write under the checkout only through `os.Root`.
 - **The token stays out of the checkout.** No `extraHeader`, no tokenized URL,
   no `-c` carrying it on a command line; git reads it through the helper only.
 - **A path test for a route whose path carries a slug comes first** in
@@ -807,6 +826,29 @@ user waits on every single start.
   from.** The effective status is sticky — an `idle` from before the input is
   still the status after it — so matching the status without `ReportedAt`
   ends a `finished` wait at once on the previous turn.
+- **A derived status's `reportedAt` is when that state began, not when an
+  input to it last changed.** A clock that moves for unrelated reasons ends a
+  wait again on a state that held before its point: `inputAt` did, with focus
+  reports, and the meta file's modification time would, with any edit of a
+  box's name or a tag's value, so a waiting tag's time is the file's
+  modification time when `meta.File` first read the tag, kept until the tag
+  goes or changes kind — never the time of the read, which is a poll later
+  (ADR 26-12-04-064 §2).
+- **A value added to a response's enum fails every older generated client.**
+  An ogen client validates what it decodes, so a kind it does not know fails
+  the call instead of reading as none. `PrimaryPosted`'s lenience covers only
+  what is read through a local struct (the posted sessions), not a route
+  decoded through the generated types such as a terminal wait: answer an
+  added value only to a request that named it (ADR 26-12-04-064 §3).
+- **Exit ends every wait, on every path, and only an exit does.** A
+  terminal whose program has exited never goes quiet, reports or runs a hook
+  again, so the shim answers exit ahead of quiet, every wait asks the shim
+  (hook-only ones too), and the agent answers exit once the shim is gone,
+  the `fromLastInput` screen read included (`programExited`). A path that
+  skips any of those leaves a wait spinning on a dead terminal (#1547). A
+  missing socket is not an exit by itself: a terminal not up yet has none
+  either, and a primary lost with an earlier boot is revived in place, so
+  only an exited or failed status answers exit (`liveSocket`).
 
 ## Platform observation
 
@@ -891,10 +933,15 @@ user waits on every single start.
   before a wake file's mtime leaves that wake pending, so the next
   confirmation hands it over as due and the next sleep is undone at once.
   Neither end's tests see it: check any new time the pool or control plane
-  acts on against the nanosecond comparison it meets back here. Due-ness is
-  also judged on two clocks (the control plane's when it starts, the
-  sandbox's when it sets wakes aside), so a change to one hop's timing says
-  what skew it tolerates.
+  acts on against the nanosecond comparison it meets back here, and compare
+  a wake file against a time the control plane sent at whole-second
+  precision (`startDueBy`), never by `After` on the raw mtime: the first cut
+  of ADR 26-12-05-903's `Resumed`/`Woken` did, and set aside only
+  `--at HH:MM` wakes. Due-ness is also judged on two clocks (the control
+  plane's when it starts, the sandbox's when it sets wakes aside): a start
+  made for a wake names it (`wakeAt`, ADR 26-12-05-903), and the sandbox
+  sets aside what is due by it, so a change to one hop's timing says what
+  skew it tolerates.
 - **A confirmed sleep consumes its requests before anything powers down.** A
   frozen sandbox keeps `/run`, and an unconsumed request would put it straight
   back to sleep when it resumes.
@@ -908,6 +955,14 @@ user waits on every single start.
   sandbox's status every 15 seconds and holds a wait on its ports open
   around the clock (ADR 26-11-03-815), so anything a read counts as activity
   keeps every sandbox up forever.
+- **Add a field or enum value to the git status only with its cost named.**
+  `SandboxAgentGitSourceStatus` is strict (`additionalProperties: false`, ADR
+  0118), and the CLI's `agentGitSourceStatus` (`cli/internal/cli/gitstate.go`)
+  treats a decode failure as no report: every older CLI shows that box's git
+  columns as `-`, with no error — `explainUndecodable` never runs, so nobody
+  is told to upgrade. Name that skew in the change's ADR or `DESIGN.md` and
+  weigh it, until the CLI's read is tolerant (`uninitializedSubmodules` did,
+  in ADR 26-12-01-215 §6).
 - **A status read never takes a git lock.** Every git command `agentstatus`
   runs goes through `gitCommand`, which passes `--no-optional-locks`. The poll
   is SIGKILLed at its deadline, and a killed `git status` leaves
@@ -917,8 +972,9 @@ user waits on every single start.
   pipes open past the kill, so without it the poll outlasts its deadline.
 - **The status wait holds only on the current version.** `GET .../status/wait`
   answers at once unless the caller named the version it has now — one
-  opaque token joining the port snapshot's signal, the harness capture's and
-  provisioning's (`statuswait.Wait`, ADR 26-11-09-062, ADR 26-11-11-560 §6);
+  opaque token joining the port snapshot's signal, the harness capture's,
+  provisioning's and the out-of-memory kills' (`statuswait.Wait`, ADR
+  26-11-09-062, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3);
   the hold is the agent's (`statuswait.Hold`), never a parameter. A change to
   any must move the version, and a tick or rescan that changed nothing must not, or the pool
   re-pushes the same status twice a second.
@@ -1120,3 +1176,19 @@ user waits on every single start.
   ticker. Treat an error as a wake: look again. `monitors.Queue.Wait` and
   `monitors.Reconciler.Run` both missed it; `terminal/capture_watch.go`
   reads it.
+
+## The kernel log
+
+- **In a container, `/dev/kmsg` is not the box's: any line in it may have
+  been written, or caused, by another box.** It is the pool VM's (or the
+  Docker host's) log, every box's root can write to it, and another box can
+  name a cgroup of its own after this box's exec unit (`oomwatch`). Take only
+  facility-0 records, which userspace cannot write, and attribute a line only
+  with a fact the kernel keeps in this box's own cgroup tree, as a unit's
+  `oom_kill` rising with it; never on what the line's text names alone (ADR
+  26-12-01-242 §2).
+- **Never compare a `/dev/kmsg` timestamp with `/proc` times.** The log's
+  clock stops while the host is suspended and `/proc/<pid>/stat`'s start time
+  does not, so a box on a laptop that has slept reads every line as older
+  than itself. Read the log from where it stands (`Seek` to its end) instead
+  of filtering its backlog by time.

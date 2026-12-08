@@ -149,11 +149,16 @@ Current authorizers:
   - discobox create and list, and the project's sandbox event stream, whole
     as the list is
     ([ADR 26-11-01-560](../../../docs/adr/26-11-01-560-discobox-box-watches-other-boxes-through-the-sandbox-event-stream.md)
-    §1); on a discobox the caller leads: get;
+    §1) but for the refused credentials, which its stream leaves out
+    ([ADR 26-12-02-358](../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md)
+    §3); on a discobox the caller leads: get;
     source delivery — the pin and the push into its `git-origins`, and
     `complete-source-push`
     ([ADR 26-09-24-630](../../../docs/adr/26-09-24-630-a-discobox-delivers-the-source-of-the-discoboxes-it-creates.md)
-    §2); its terminals — the exec listing, one exec, its `logs`, `events`,
+    §2), and the anonymous pool pull of a source's remote,
+    `sources/{slug}/pull`, which never takes a credential from a sandbox
+    ([ADR 26-11-24-142](../../../docs/adr/26-11-24-142-a-push-refreshes-a-remote-sources-pool-copy-of-its-remote.md)
+    §4); its terminals — the exec listing, one exec, its `logs`, `events`,
     `screen`, `wait`, and `input`, plus exec create/start/attach/delete and the complete files API
     ([ADR 26-10-01-397](../../../docs/adr/26-10-01-397-a-discobox-reads-and-types-into-the-terminals-of-the-discoboxes-it-creates.md));
     its power — `start`, `stop`, `restart`, `repair`, and `upgrade`

@@ -20,6 +20,8 @@ import (
 	apigen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
 
 // fakeControlPlane answers the broker's routes the way the real control plane
@@ -214,9 +216,40 @@ func TestRequestStatusSaysWhatWasGranted(t *testing.T) {
 	if err != nil || got.Use != nil || got.Delegate == nil || got.Delegate.Credential == nil || got.Delegate.Credential.Purpose != agentcreds.PurposeDelegate || !got.Complete() {
 		t.Fatalf("delegate-only status = %+v (%v), want a granted delegation and no use part", got, err)
 	}
-	fake.status = credentialRequestStatusDoc{RequestID: "sreq_1", Status: agentcreds.StatusDenied, Use: &credentialRequestPartStatusDoc{Status: agentcreds.StatusDenied}}
-	if got, err := b.RequestStatus(context.Background(), "sreq_1"); err != nil || got.Use == nil || got.Use.Credential != nil {
-		t.Fatalf("denied status = %+v (%v), want no credential", got, err)
+	fake.status = credentialRequestStatusDoc{RequestID: "sreq_1", Status: agentcreds.StatusDenied, Message: "ask for read-only", Use: &credentialRequestPartStatusDoc{Status: agentcreds.StatusDenied}}
+	if got, err := b.RequestStatus(context.Background(), "sreq_1"); err != nil || got.Use == nil || got.Use.Credential != nil || got.Message != "ask for read-only" {
+		t.Fatalf("denied status = %+v (%v), want no credential and the denial's message", got, err)
+	}
+}
+
+// A denial's message reaches the sandbox as the control plane says it
+// (ADR 26-12-04-993 §4), read from the control plane's own response types so
+// the two ends agree on its name.
+func TestADenialsMessageReachesTheSandbox(t *testing.T) {
+	credential := apimodel.SandboxCredentialRequestStatus{RequestId: "sreq_1", Status: apigen.SandboxCredentialRequestStatusStatusDenied}
+	credential.SetMessage(apigen.NewOptString("ask for read-only"))
+	var doc credentialRequestStatusDoc
+	roundTrip(t, &credential, &doc)
+	if got := doc.protocol(); got.Status != agentcreds.StatusDenied || got.Message != "ask for read-only" {
+		t.Fatalf("credential status = %+v", got)
+	}
+	trust := apimodel.SandboxTrustRequestStatus{RequestId: "trq_1", Host: "git.internal:443", Status: apigen.SandboxTrustRequestStatusStatusDenied}
+	trust.SetMessage(apigen.NewOptString("use the proxy"))
+	var trustDoc trustRequestStatusDoc
+	roundTrip(t, &trust, &trustDoc)
+	if got := trustDoc.protocol(); got.Status != agentcreds.StatusDenied || got.Message != "use the proxy" {
+		t.Fatalf("trust status = %+v", got)
+	}
+}
+
+func roundTrip(t *testing.T, from json.Marshaler, to any) {
+	t.Helper()
+	data, err := from.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, to); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -263,6 +296,33 @@ func TestListSaysACredentialIsHeldRaw(t *testing.T) {
 	}
 	if len(listed) != 1 || listed[0].Raw != agentcreds.RawFile {
 		t.Fatalf("list = %+v, want the credential held raw in a file", listed)
+	}
+}
+
+// A value held in its variable is listed with the variable Environment names
+// its file in, decided from the same record, so list and env cannot disagree;
+// none when a credential is delivered in that name (ADR 26-12-01-794).
+func TestListNamesARawValuesFileVariableAsEnvironmentDoes(t *testing.T) {
+	root := withTestRoot(t)
+	if err := SetSandboxEnvironment(root, testProjectID, testPoolID, "sb-1", map[string]string{"PG_FILE": "pg_SENTINEL"}); err != nil {
+		t.Fatal(err)
+	}
+	plane, _ := newFakeControlPlane(t, []credentialDoc{
+		{Name: "archil", EnvVar: "ARCHIL_API_KEY", Hosts: []string{"api.archil.com"}, SecretID: "sec_1", Raw: agentcreds.RawEnv},
+		{Name: "pg", EnvVar: "PG", Hosts: []string{"db.example.com"}, SecretID: "sec_2", Raw: agentcreds.RawEnv},
+		{Name: "aws", EnvVar: "AWS_KEY", Hosts: []string{"amazonaws.com"}, SecretID: "sec_3", Raw: agentcreds.RawFile},
+	})
+	b := &credentialBroker{sandboxID: "sb-1", controlPlan: plane, secretsPath: root.ProxySecretsFile(testProjectID, testPoolID)}
+	listed, err := b.List(context.Background())
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	got := map[string]string{}
+	for _, credential := range listed {
+		got[credential.Name] = credential.FileVar
+	}
+	if want := map[string]string{"archil": "ARCHIL_API_KEY_FILE", "pg": "", "aws": ""}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("file variables = %v, want %v", got, want)
 	}
 }
 
@@ -364,6 +424,48 @@ func TestEnvironmentIsTheCertificatesSandboxsCredentialVariables(t *testing.T) {
 	}
 	if got, _ := (&credentialBroker{sandboxID: "sb-1", secretsPath: path}).Environment(context.Background()); len(got) != 0 {
 		t.Fatalf("environment = %v after the sandbox's policy was removed, want none", got)
+	}
+}
+
+// A raw value delivered in its variable reaches only a process the sandbox
+// agent starts, never a running harness's tool calls, so the environment read
+// names its file in VAR_FILE — the path, never the value, and never VAR —
+// unless a credential is delivered in a variable of that name, which keeps it
+// (ADR 26-12-01-794). One delivered in a file is its variable and the path.
+func TestEnvironmentNamesARawValuesFileWithoutShadowingADeliveredVariable(t *testing.T) {
+	root := withTestRoot(t)
+	raw := map[string]RawSentinel{
+		"RAW-ENV":       {EnvName: "ARCHIL_API_KEY", Delivery: sandboxconfig.RawDeliveryEnv},
+		"RAW-FILE":      {EnvName: "AWS_KEY", Delivery: sandboxconfig.RawDeliveryFile},
+		"RAW-SHADOWED":  {EnvName: "NPM_TOKEN", Delivery: sandboxconfig.RawDeliveryEnv},
+		"RAW-BY-RAW":    {EnvName: "PG", Delivery: sandboxconfig.RawDeliveryEnv},
+		"RAW-PG-FILE":   {EnvName: "PG_FILE", Delivery: sandboxconfig.RawDeliveryEnv},
+		"RAW-BY-FILEDV": {EnvName: "S3", Delivery: sandboxconfig.RawDeliveryEnv},
+		"RAW-S3-FILE":   {EnvName: "S3_FILE", Delivery: sandboxconfig.RawDeliveryFile},
+	}
+	grants := map[string][]secretroute.Grant{}
+	for sentinel := range raw {
+		grants[sentinel] = anyHost
+	}
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", nil, raw, grants, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetSandboxEnvironment(root, testProjectID, testPoolID, "sb-1", map[string]string{"NPM_TOKEN_FILE": "npm_SENTINEL"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := (&credentialBroker{sandboxID: "sb-1", secretsPath: root.ProxySecretsFile(testProjectID, testPoolID)}).Environment(context.Background())
+	if err != nil {
+		t.Fatalf("environment: %v", err)
+	}
+	want := map[string]string{
+		"ARCHIL_API_KEY_FILE": sandboxconfig.RawSecretPath("ARCHIL_API_KEY"),
+		"AWS_KEY":             sandboxconfig.RawSecretPath("AWS_KEY"),
+		"NPM_TOKEN_FILE":      "npm_SENTINEL",
+		"S3_FILE":             sandboxconfig.RawSecretPath("S3_FILE"),
+		"PG_FILE_FILE":        sandboxconfig.RawSecretPath("PG_FILE"),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("environment = %v, want %v", got, want)
 	}
 }
 

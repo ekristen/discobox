@@ -133,9 +133,11 @@ func usage(w io.Writer) {
       export lines for a shell: eval "$(%[1]s env)". A credential granted
       after your shell started reaches it this way. The values are
       placeholders your egress exchanges, never the credential itself, or,
-      for one a person handed over raw in a file, the path of that file; one
-      handed over raw in its variable is left out, and reaches only commands
-      started after it was.
+      for one a person handed over raw in a file, the path of that file. One
+      handed over raw in its variable is never printed: its variable holds
+      the value only in a new discobox exec or terminal, never in a running
+      harness or the commands it runs, so env prints VAR_FILE instead, the
+      path of the file holding it.
 
   %[1]s request [--json] --name NAME --env-var VAR --route ROUTE... [flags]
   %[1]s request [--json] --name NAME --delegate-route ROUTE... [flags]
@@ -249,7 +251,10 @@ func usage(w io.Writer) {
   %[1]s wait [--json] [--timeout 1h] request|trust REQUEST_ID
       Wait for an existing credential or trust request by ID without creating
       another. Flags precede the kind and ID. A request with any part denied
-      exits 1, though a part granted is delivered; a wait that runs out with
+      exits 1, though a part granted is delivered; a denial may carry a
+      message from whoever denied it (why, and what to do instead), printed
+      under the status and as "message" in --json: act on it rather than
+      asking again the same way; a wait that runs out with
       the request still pending prints it pending and exits 3 (wait again
       on the same ID). A failed poll does not end the wait.
 

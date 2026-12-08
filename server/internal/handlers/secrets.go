@@ -126,8 +126,8 @@ func (h *Handler) ApproveSecretRequest(ctx context.Context, req *apimodel.Approv
 	return &body, nil
 }
 
-func (h *Handler) DenySecretRequest(ctx context.Context, params serverapi.DenySecretRequestParams) (serverapi.DenySecretRequestRes, error) {
-	if err := h.services.Secrets.DenySecretRequest(ctx, params.ProjectId, params.RequestId); err != nil {
+func (h *Handler) DenySecretRequest(ctx context.Context, req serverapi.OptDenyRequestBody, params serverapi.DenySecretRequestParams) (serverapi.DenySecretRequestRes, error) {
+	if err := h.services.Secrets.DenySecretRequest(ctx, params.ProjectId, params.RequestId, denyMessage(req)); err != nil {
 		return apiError(err), nil
 	}
 	return &serverapi.DenySecretRequestNoContent{}, nil
@@ -198,7 +198,7 @@ func (h *Handler) ResolveSandboxSecret(ctx context.Context, req *apimodel.Resolv
 		resp.SetSecretId(serverapi.NewOptString(resolution.SecretID))
 		resp.SetValueGeneration(serverapi.NewOptString(resolution.ValueGeneration))
 		for _, rule := range resolution.ReportScope {
-			resp.ReportScope = append(resp.ReportScope, apimodel.SecretReportRule{Host: rule.Host, Paths: rule.Paths})
+			resp.ReportScope = append(resp.ReportScope, apimodel.SecretReportRule{Host: rule.Host, Paths: rule.Paths, Statuses: rule.Statuses})
 		}
 	}
 	return &resp, nil
@@ -382,6 +382,11 @@ func agentCredentialRequestStatus(req *model.SecretRequest, bindings services.Re
 	}
 	if req.Delegate.Asked {
 		resp.SetDelegate(serverapi.NewOptSandboxCredentialRequestPartStatus(agentCredentialPartStatus(req, req.Delegate, bindings.Delegate, secret)))
+	}
+	// The answerer's message goes with the denial it was given with (ADR
+	// 26-12-04-993 §4).
+	if resp.Status == serverapi.SandboxCredentialRequestStatusStatusDenied && req.Message != "" {
+		resp.SetMessage(serverapi.NewOptString(req.Message))
 	}
 	return resp
 }

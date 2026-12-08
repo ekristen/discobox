@@ -38,6 +38,13 @@
   One that only points at something — a row — must not, or the row's text stops
   being selectable.
 
+- **A control that loses its action stops being a control everywhere it is
+  reached**: its press stops taking the gesture, its palette command turns off
+  with a reason, and a key bound to it says why it did nothing. Taking only the
+  label away leaves a band that swallows clicks and blocks selecting its own
+  text, and a command offered as enabled that does nothing
+  (`bannerSpan.inert`, the refused harness login).
+
 ## Selection
 
 - **Everything on screen is inside the frame `paintChrome` is handed.** The
@@ -153,11 +160,14 @@
   for its box would stay on the user's tab, claiming the box is working long
   after the window that knew is gone.
 
-- **The window's terminal is asked for DA1 once, by the program-status
-  probe, and every DA1 answer is taken as that probe settling** (`Update` →
-  `isProbeSettled`). A second DA1 request from the window, or from a newer
-  Bubble Tea, never sees its answer: the probe swallows it. Anything else that
-  needs DA1 shares the probe's.
+- **Every DA1 the window asks is counted in `attributesOwed`, and every DA1
+  answer settles one** (`Update` → `isProbeSettled`), whichever asked it. The
+  program-status probe asks one at startup and takes the first answer as its
+  own; the way out (`beginExit`, then `settleExit`) asks the rest, only once
+  the window is closed (`m.quit`), where no answer reaches the probe. A DA1
+  asked anywhere else would settle the probe early, or be swallowed by it:
+  anything else that needs DA1 shares the probe's. A DA1 written without counting it ends
+  the window before its answer is read, leaking it to the shell (#1506).
 
 - **Every console `Model` frame is on the alternate screen.** Nothing is printed inline: rows
   left on the primary screen surface again on the way out or around a
@@ -396,6 +406,13 @@
 
 ## Harnesses
 
+- **The refused harness login's band never sends a person to sign in on the
+  box it shows on.** A box can provoke it: a status its harness declares
+  refuses the login (Claude Code's `403`) is one the agent can draw for a
+  model or a policy it may not use (ADR 26-12-01-379). Whatever the band, its
+  press or its command says, the sign-in it points to is in a new discobox the
+  person trusts; a login typed into the box that showed the band is readable
+  by the code there.
 - **Nothing offers to set a harness up.** Every harness runs (ADR
   26-11-02-152); a harness is signed in inside a discobox and its change saved
   from the harness-changes band. A new action, card or band that sends somebody
@@ -526,3 +543,10 @@
   is the box's whole use of the credential, in every variable
   (`bindingplan.Use`): worded by the asked variable, it hid that a binding
   of the same secret in another variable goes.
+- **A poll that returned nothing for a server is not that server saying
+  "none".** `pollEveryServer` drops a server's last answer when a read fails,
+  so a beat can come back short. Anything that compares one beat with the
+  last (the bell's `attention.Seen`, a dismissal) must not take what went
+  missing as gone and what comes back as new: the bell rang again for every
+  request on a server that missed a beat until it remembered what it had
+  seen.

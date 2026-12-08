@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/crypto/ssh"
 
@@ -143,11 +144,11 @@ func newTestHarness(t *testing.T) *testHarness {
 	t.Helper()
 	dataDir := t.TempDir()
 
-	hostKey, err := LoadOrCreateHostKey(dataDir)
+	db := newRouteTestStore(t)
+	hostKey, err := LoadOrCreateHostKey(context.Background(), db, nil, dataDir)
 	if err != nil {
 		t.Fatalf("host key: %v", err)
 	}
-	db := newRouteTestStore(t)
 	sandboxes := &fakeSandboxService{acquireErr: errors.New("stub: attach not exercised by this test")}
 
 	srv, err := NewServer(Options{
@@ -203,10 +204,13 @@ func (h *testHarness) dial(user string, signer ssh.Signer) (*ssh.Client, error) 
 
 func newTestSigner(t *testing.T) ssh.Signer {
 	t.Helper()
-	dir := t.TempDir()
-	key, err := LoadOrCreateHostKey(dir) // reuses the ed25519 keypair generator
+	pemBytes, err := generateHostKeyPEM()
 	if err != nil {
 		t.Fatalf("generate test key: %v", err)
+	}
+	key, err := parseHostKey(pemBytes)
+	if err != nil {
+		t.Fatalf("parse test key: %v", err)
 	}
 	return key
 }
@@ -295,7 +299,7 @@ func TestHandshakeProjectKeyGetsScopedBundle(t *testing.T) {
 	if call.principal.UserID != "user_enrolled" {
 		t.Fatalf("UserID = %q, want the enrolling user", call.principal.UserID)
 	}
-	wantScopes := map[string]bool{"exec:read": true, "exec:write": true, "tcp:connect": true}
+	wantScopes := map[string]bool{"exec:read": true, "exec:write": true, "tcp:connect": true, "unix:connect": true}
 	if len(call.principal.Scopes) != len(wantScopes) {
 		t.Fatalf("scopes = %v, want exactly %v", call.principal.Scopes, wantScopes)
 	}
@@ -388,7 +392,7 @@ func (*fakeSandboxService) OpenSandboxEvents(context.Context, string, *int64) (s
 	return nil, errors.New("not implemented")
 }
 
-func (f *fakeSandboxService) PullSandboxSource(context.Context, string, string, string, services.PullSandboxSourceBody) (*model.Sandbox, error) {
+func (f *fakeSandboxService) PullSandboxSource(context.Context, string, string, string, services.PullSandboxSourceBody) (*model.Sandbox, *sourcecache.Refresh, error) {
 	panic("not implemented")
 }
 
@@ -401,7 +405,11 @@ func (*fakeSandboxService) ListAdoptionRequests(context.Context, string, string)
 func (*fakeSandboxService) GetAdoptionRequest(context.Context, string, string) (*model.AdoptionRequest, error) {
 	return nil, nil
 }
-func (*fakeSandboxService) DecideAdoptionRequest(context.Context, string, string, bool) (*model.AdoptionRequest, error) {
+func (*fakeSandboxService) ApproveAdoptionRequest(context.Context, string, string) (*model.AdoptionRequest, error) {
+	return nil, nil
+}
+
+func (*fakeSandboxService) DenyAdoptionRequest(context.Context, string, string, string) (*model.AdoptionRequest, error) {
 	return nil, nil
 }
 func (*fakeSandboxService) ReleaseSandbox(context.Context, string, string) error { return nil }
@@ -415,6 +423,10 @@ func (*fakeSandboxService) ListAPIAccessRequests(context.Context, string, string
 func (*fakeSandboxService) GetAPIAccessRequest(context.Context, string, string) (*model.APIAccessRequest, error) {
 	return nil, nil
 }
-func (*fakeSandboxService) DecideAPIAccessRequest(context.Context, string, string, bool) (*model.APIAccessRequest, error) {
+func (*fakeSandboxService) ApproveAPIAccessRequest(context.Context, string, string) (*model.APIAccessRequest, error) {
+	return nil, nil
+}
+
+func (*fakeSandboxService) DenyAPIAccessRequest(context.Context, string, string, string) (*model.APIAccessRequest, error) {
 	return nil, nil
 }

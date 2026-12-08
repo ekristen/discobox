@@ -146,7 +146,8 @@ coding harnesses; shell carries no capture implementation.
   volumes, supplementary groups (`additionalGroups`), features, the
   destinations it needs to reach (`harness.egressHosts`, joining the harness's
   egress level and never restricting anything themselves, ADR 26-10-01-032 §3),
-  and any command overrides are published in the bundle's OCI labels (`harness.ImageMetadata`) for
+  the hooks its wiring publishes (`harness.hooks`, below), and any command
+  overrides are published in the bundle's OCI labels (`harness.ImageMetadata`) for
   server-side registration. `image.json` is the authoring source a label is
   compacted from (see `Taskfile.yml`). Save-back bundles also install that same
   document beside their capture command, which reads its provider
@@ -191,7 +192,8 @@ coding harnesses; shell carries no capture implementation.
   bundle's part). Docker inherits a parent's labels and a `LABEL` replaces
   only the key it names, so a third party's bundle built `FROM` a harness's
   carries the layers that one contributed. Layers merge by identity — `env` per key, `volumes`/`files` by path,
-  `secrets` by name, groups and egress hosts by union; a harness's scalar fields, commands, and
+  `secrets` by name, groups, egress hosts and hook events by union; a harness's scalar fields
+  (a hook provider among them), commands, and
   `config` go to the last layer that sets them — and none of them may unset.
   A layer is a fragment: only the merged result is validated, at registration.
   A layer that names an `apiVersion` names `discobox.ai/image/v1`
@@ -259,13 +261,16 @@ coding harnesses; shell carries no capture implementation.
   execs nothing, so a harness installing no agent lands the user at a prompt
   rather than at a `command not found`; a harness bundle's feature overwrites
   it. See ADR 0086 §3 and ADR 26-10-16-423 §4.
-- **A primary source can gate launch on Linux.** The terminal layer's
-  platform-owned `discobox-primary-run` runs the source's
-  `.discobox/scripts/pre-harness` before the resolved command, including
-  overrides and resume commands. Failure leaves the login shell for recovery;
-  auxiliary terminals bypass it. Harness bundles keep their existing launcher
-  contract. See [the sandbox launch gate](../sandbox-agent/DESIGN.md#primary-source-launch-gate)
-  and ADR 26-11-05-719.
+- **On Linux a primary harness runs under the platform's runner.** The
+  terminal layer's platform-owned `discobox-primary-run` runs the source's
+  `.discobox/scripts/pre-harness`, if any, then the resolved command as its
+  child, including overrides and resume commands, and reports how it ended
+  over OSC 7501 (`done` for a zero exit, `error` otherwise), so a launcher
+  that fails before its agent reports anything is still seen to have ended.
+  A failed hook leaves the login shell for recovery; auxiliary terminals
+  bypass it. Harness bundles keep their existing launcher contract. See
+  [the sandbox launch gate](../sandbox-agent/DESIGN.md#primary-source-launch-gate),
+  ADR 26-11-05-719 and ADR 26-12-01-895.
 - **A wrapper joins its prompt words back into one prompt.** The command is
   *typed* (ADR 0027), so the login shell splits it before the wrapper runs:
   `discobox run . fix the failing tests` reaches `discobox-harness-run` as four
@@ -347,6 +352,16 @@ coding harnesses; shell carries no capture implementation.
     `xvfb.service` is `static`, pulled up on demand by the proxy service
     `x11-display.socket` activates — so
     an unused `DISPLAY` starts no X server.
+  - `%HOME%` is a `data` volume owned by the sandbox user. It keeps user
+    files and configuration across rebuilds and exports, with separate cache
+    mounts for the disposable paths beneath it.
+  - `/var/lib/discobox` is a `data` volume that carries sandbox-agent state.
+    The nested `/var/lib/discobox/harness-capture` declaration keeps the
+    existing backing path mounted with mode `0700`, including when the parent
+    is an overlay. It keeps capture recovery checkpoints across boots and
+    excludes them from export. The agent also excludes capture state from
+    ancestor backing trees when exporting older layouts. See
+    [Harness configuration capture](../sandbox-agent/DESIGN.md#harness-configuration-capture).
   - The four `/nix` volumes: `/nix` on `cache` with `scope: shared`, with
     `/nix/var/nix/profiles`, `/nix/var/nix/gcroots` and
     `/nix/var/nix/daemon-socket` carved back onto `data`. The store is
@@ -385,13 +400,15 @@ coding harnesses; shell carries no capture implementation.
     volume or a machine's root disk, never a declared volume, since a
     machine's data root can be FUSE, which no overlay upper directory takes
     ([ADR 26-11-23-993](../docs/adr/26-11-23-993-container-runtime-state-is-on-the-boxs-root-never-on-a-declared-volume.md)).
-    It is not exported. `/var/lib/discobox` travels — it is the sandbox
-    agent's own state.
+    It is not exported.
   - `features`: `desktop` and `docker`, because the base image's filesystem
     ships both, and a manifest that leaves a feature out has not got it.
   - The rest of the persistent and cached paths, the `brew`, `docker`, and
     `kvm` supplementary groups, the `NIX_*`/`HOMEBREW_*`/`PATH`/
     `NPM_CONFIG_PREFIX` env, and the pnpm `storeDir` seed file.
+- Among built-in harnesses, only
+  [Claude Code](claude-code/DESIGN.md#memory-and-temp-tree) adds a `data` path,
+  `/var/lib/claude-code`, for its user-owned session scratchpads.
 - **The agent version a sandbox runs comes from that store, not from the
   image** ([ADR 0114](../docs/adr/0114-a-sandbox-pins-its-agent-version-from-a-pool-cached-store.md)).
   A harness bundle's feature declares what it installed in
@@ -490,6 +507,21 @@ a denylist, so an event the CLI ships next is not published by default.
 
 Every hook runs `discobox-hook-publish --provider <harness> --event <name>`,
 the sandbox agent's generic publisher.
+
+Each harness's `image.json` declares what its wiring publishes, as
+`harness.hooks`: the `provider` it publishes as, which a canonical name is
+looked up by and need not be the harness's ID (codex's is `codex`, its
+provider `codex-cli`), and the `events` (`{"events": []}` for shell, which
+wires none). The server snapshots the list onto the harness config with each
+event's canonical name, and `discobox wait --until WORD` refuses a bare hook
+word the box's harness does not publish; `hook:NAME` is not checked
+([ADR 26-12-01-879](../docs/adr/26-12-01-879-wait-until-refuses-a-hook-the-boxs-harness-does-not-publish.md)).
+The declaration and the wiring are one fact in two places, so each harness's
+own test (`TestImageDeclaresTheHooksItsWiringPublishes`) hands what its wiring
+publishes, read by that package's own parser, to `internal/hooktest`, which
+fails unless `image.json` declares the same provider and events; a wiring
+change updates `image.json` in the same change. `TestEveryHarnessDeclaresItsHooks`
+fails for a harness that declares none.
 
 ## Canonical hook event names
 
@@ -603,6 +635,11 @@ the credential; only what an upstream makes of one of them draws or clears
 the refused credential's band. A harness whose API answers the same
 everywhere declares none
 ([ADR 26-10-13-595](../docs/adr/26-10-13-595-a-harness-names-the-requests-whose-refusal-means-its-login-is-dead.md)).
+A rule may also list `statuses`: the `4xx` statuses besides `401` that mean
+its upstream refused the credential, which the proxy then retries and reports
+as a `401`. A `401` is always one and is never listed, and `407`, `429` and a
+duplicate are refused
+([ADR 26-12-01-379](../docs/adr/26-12-01-379-a-harness-declares-the-statuses-that-refuse-its-login-and-the-proxy-reports-them.md)).
 Each harness's `DESIGN.md` names its scope, if it has one.
 
 A browser sign-in's callback reaches a box through the console's workspace

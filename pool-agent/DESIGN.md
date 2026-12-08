@@ -31,7 +31,7 @@ from the in-sandbox `sandbox-agent` API.
 | `execidentity` | The `SysProcAttr` that runs a subprocess as a given uid/gid. |
 | `sandboxruntime` | The `Runtime` interface and its implementations (`DockerSandboxRuntime`; `MachineSandboxRuntime`, a machine pool's, see [Machine Sandboxes](#machine-sandboxes); `MemorySandboxRuntime` for tests). What does not depend on what a sandbox runs as is `sandboxCore`, which both real runtimes embed: the per-sandbox records in its tree, the runtime-config document and its delivery, the power lock and boot mark (files of the pool's lock tree, `layout.PoolLocks`, locked with `handover`, so that any process of the pool that powers a sandbox excludes every other and sees its boots; a sandbox's removal removes them while holding its power lock, and the material reaper's pass reaps those of a sandbox with no box and no tree; a boot's mark is taken and let go of with no lock shared by other sandboxes held), the state and progress sinks, sources' settling, proxy policy staging and the credentials broker's environment (`publishCredentialEnvironment`, from the pool's file-secrets record), the Git cache and the agent layer's extraction. It asks the runtime it is embedded in, through the unexported `boxes` interface, only what that runtime alone knows: how to find, reach, wait for and rebuild a sandbox's box. `Runtime` is everything the agent needs from a runtime — sandbox CRUD and power (a delete also taking the sandbox's audit trail from the proxy, through the `AuditPurger` `sandboxCore` holds), the durable tree, origin paths, how the pool reaches a sandbox ([Reaching a Sandbox](#reaching-a-sandbox)), the state channel, what its own store holds of the pool's disk (`DiskUsage`), the pool's snapshots as its resource report carries them (`Snapshots`, [Reporting](#reporting)), and the tree and proxy-material reclaim loops — so `Serve` holds no concrete type and a second runtime is a drop-in (ADR 0144 §2). What only a Docker pool has, such as image reclamation (`WatchImages`), stays on the Docker type and is started by the Docker pool's composition in `RunAgent`. The Docker runtime implements the durable-tree export and restore a transfer moves (ADR 0123; `tree.go`). An export does not walk the sandbox's `data` or `sources` here: it runs the base image the sandbox's container runs, with the agent it is pinned to bound read-only ([Delivering the Agent](#delivering-the-agent)) — the pins the control plane sends with the export, recorded as a create's are, since an archived sandbox may have been pinned since its last create — as a one-shot container in the sandbox agent's export mode — the trees and config mounted read-only, no network, no capability but `DAC_READ_SEARCH`, a read-only root — verifies the stream it gets back (`sandboxtree.Copy`), and appends the `origins` this pool owns (ADR 0129) — a bare repository made for the sandbox, or its namespaces of the Git cache written out as repositories for the length of the export. Only the sandbox can resolve which declared paths stay behind and where they live; and the reads happen in the sandbox's namespace rather than as root on this host. Closing the stream waits for the export container to be removed. Restore stays here, confined by `os.Root`. Provisions the five primary volumes (`/.discobox/{data,cache,config,sources,secrets}`) and mounts them into every sandbox; `cache` is the pool-local directory shared across the pool's sandboxes. It also mounts each source's opaque, durable pool-local data at `/.discobox/data-per-source/<slug>` (a private one for a primary with no key), records which Git cache each cache-delivered source's namespace is in (`origin.go`, `source-caches.json`), holds the pool's `gitcache.Store` (`Runtime.GitCache`), and sweeps it from `WatchSandboxVolumes`; it binds no origin into a sandbox and runs no git in its checkout — the sandbox clones its own sources, and the runtime settles them (`sources.go`; see [Sources](#sources)). It starts a delivered sandbox from a snapshot of its plan when it has one, and builds one when it does not ([Snapshots](#snapshots)). In-sandbox path wiring for the primary volumes is delegated to the sandbox agent's `discobox-wire.service` (ADR 0007, ADR 26-10-10-767); the per-source data mount already lands at its final runtime-owned path. |
 | `dnsforward` | The pool's DNS-over-TLS server for its sandboxes: each framed query answered by the pool container's own resolver, connections capped per sandbox by client-certificate identity. Run by the proxy unit. See [Sandbox DNS](#sandbox-dns). |
-| `proxyagent` | Pool-scoped proxy wiring: certificate bundle preparation, the `proxy` subcommand entrypoint, per-sandbox client material for the runtime-config document and the pool endpoints the bootstrap names, the sentinel resolver, the sandbox-facing agent credentials endpoint (ADR 0031) with a sandbox's credential environment and its read of its own egress audit (ADR 26-10-02-678), route checking for every sentinel the proxy swaps (ADR 26-10-02-924), the discobox API gate (ADR 0140), the origins and assets hosts the proxy forwards to the agent (`origins.go`, ADR 26-10-08-561; `assets.go`, ADR 26-10-16-423 §13), and host trust: probing a host for a trust ask and keeping the proxy's pins in step with the control plane (ADR 0149). |
+| `proxyagent` | Pool-scoped proxy wiring: certificate bundle preparation, the `proxy` subcommand entrypoint, per-sandbox client material for the runtime-config document and the pool endpoints the bootstrap names, the sentinel resolver, the sandbox-facing agent credentials endpoint (ADR 0031) with a sandbox's credential environment and its read of its own egress audit (ADR 26-10-02-678), route checking for every sentinel the proxy swaps (ADR 26-10-02-924), the discobox API gate (ADR 0140), the origins and assets hosts the proxy forwards to the agent (`origins.go`, ADR 26-10-08-561; `assets.go`, ADR 26-10-16-423 §13), and host trust: probing a host for a trust ask and keeping the proxy's pins in step with the control plane (ADR 0149). Also the pool's profiling addresses, the variables that tell the two units theirs, and each process's listener (`pprof.go`; see [Runtime Observability](#runtime-observability)). |
 | `buildkitagent` | The pool-shared BuildKit builder, its output registry, the mediator that binds a build to the sandbox that asked for it, and the per-build egress forwarder. See [Pool-Shared Builds](#pool-shared-builds). |
 | `cmd/discobox-pool-runc` | The pool's runc wrapper, installed as `runc` ahead of BuildKit's own. Injects MITM trust and the per-build egress hooks into each build step's OCI spec. |
 | `systemd` | Linux/systemd child pid namespace startup and shutdown, with non-Linux stubs, and `NotifyReady` (`sd_notify` for a Type=notify unit). |
@@ -161,10 +161,10 @@ disk (`hostcheck.go`,
 in the project's data tree, because a filesystem whose journal aborted still
 reads as mounted `rw`. The check is bounded (10 s) and never runs twice at
 once. A full disk doesn't count as a failure. A host that fails the check
-reports `degraded`, not `schedulable`, and the condition
-`host: {status: failed, reason, since}`. Otherwise it reports
-`host: {status: ready}`. The agent stays `ready`, because it still answers,
-and the server repairs a host whose failure lasts. Every report also declares the one
+reports `degraded`, not `schedulable`, and the health condition `host`
+`failed`, with its message and since; otherwise `host` `ok`. The agent stays
+`ready`, because it still answers, and the server repairs a host whose
+failure lasts. Every report also declares the one
 platform the pool hosts (`Bootstrap.HostedPlatform`, ADR 0145 §1): the OS
 the pool names for its sandboxes, which its provider writes into the bootstrap
 (`sandboxOs`), on the agent's own architecture, which on every driver is its
@@ -199,6 +199,31 @@ working root it writes into the manifest — is judged by its `sandboxpath`
 rules (ADR 0145 §6), never as a host path. Richer pressure/condition details can be sent as an opaque
 JSON blob for display. Repeating the report is what restores readiness the
 control plane cleared after a failed reconcile.
+
+**Health conditions are typed, and schedulable is derived from them here**
+([ADR 26-11-26-003](../docs/adr/26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)).
+Each report carries `healthConditions`: one `pkg/poolhealth.Condition` per
+check, each with its own `status`, `message` and `since`
+(`healthconditions.go` keeps since across reports and logs a change once).
+The agent reports `schedulable` only while every condition is ok or
+unmeasured; the server never derives it. They are two kinds of state:
+
+- `disk` (`diskpressure.go`) is a **hold**. Each report reads `statfs` on the
+  project's data tree (the same figure as `availableStorageBytes`) and calls
+  the disk `low` when what an unprivileged writer can still use is under
+  `min(5 GiB, 5% of the filesystem)`. The pool is unschedulable, not
+  degraded, until a report finds space again. A machine pool's boxes are on
+  its driver, so its disk is the pool machine's own (Git cache, origins,
+  box records), and its message says so. An unmeasured disk is `unknown`
+  and holds nothing. The byte figures ride the display `conditions.disk`.
+- `host` (`hostcheck.go`) is a **failure**: the host can't write its disk.
+  The pool is unschedulable and degraded, and the server repairs it.
+
+The pool stays `ready` either way: the server refuses every request into the
+boxes of a pool that isn't ready, and on a Docker pool those boxes are where
+a disk's space is freed. A create on the pool fails at once with the
+messages of the conditions that aren't ok. The server still compares no
+request against free space (ADR 0029 §2).
 
 ## Child Processes
 
@@ -321,7 +346,7 @@ figure; a layer of a container no listed sandbox owns is in
 
 Whether the daemon is the pool's own is the bootstrap's `dedicatedDaemon`,
 which a provider that runs each pool in its own VM, its daemon on the pool's
-data disk, sets (libkrun, vz, wslc, DigitalOcean). On such a daemon every image
+data disk, sets (libkrun, vz, wslc). On such a daemon every image
 and container is the pool's, and a reader subtracts them from the filesystem's
 used figure to show what is not attributed. Otherwise (the host's daemon, or a
 backend that cannot vouch) only images carrying `harness.ReclaimLabel` or run
@@ -731,8 +756,16 @@ remote by host and path, a client's checkout by its directory) with git's
 stage, object counts and bytes. Restating is what keeps the phase current: a
 full clone of a large remote is minutes, and one report as the wait began
 would age out of what a client counts as current long before it ends (#138).
-The wait ends, however it ends, on the bare phase: the record is never cleared,
+The wait ends, however it ends, on a bare phase: the record is never cleared,
 and a CLI that predates clone progress cannot decode one carrying it (ADR 0118).
+A wait that settled every source ends on `waiting_for_agent`: the source step is
+over, and a box still provisioning itself after it is waiting on its own agent;
+a new phase value would be refused by an older CLI, which validates the record
+against its enum (#1881). A wait that failed or ran out of time stopped on a
+source, and ends on `materializing_source`. Only a
+running sandbox with a source left to settle reports `materializing_source` at
+all (`settleSources`): a box with none, or whose sources were settled before,
+keeps the boot's phase.
 
 Waiting for the sandbox agent is the last phase this agent can see. What happens
 after it is the sandbox agent's own boot, which reports on no channel this one
@@ -758,7 +791,9 @@ The Docker runtime makes three deliveries, all load-bearing:
 - **A complete sync**, on agent start and every 60s, listing every sandbox
   this agent hosts. A dropped delta heals at the next sync, where a delta-only
   channel drifts permanently the first time a post fails. A sandbox the control
-  plane believes is here and that the sync omits has no container.
+  plane believes is here and that the sync omits has no container. A sync may
+  also name sandboxes it holds and could not read (`unread`); the control
+  plane leaves their rows as they are. Only the machine runtime sends any.
 - **The end of every create**, which is the case the event stream cannot cover:
   a create that was not asked to start anything produces no container
   transition, so an unarchive or a rebuild after the container was lost would
@@ -770,8 +805,17 @@ cannot overwrite a newer sync. The interval's arrival doubles as pool liveness.
 
 `starting` and `stopping` are published by the power operations themselves
 (`sandboxruntime/power.go`): by the time a Docker event arrives the transition
-is over, and a state nobody can report is a state that does not exist. The
-channel deliberately has no `failed` — an exited container looks the same
+is over, and a state nobody can report is a state that does not exist. A stop
+of a container that is not running publishes nothing and asks dockerd nothing:
+dockerd would answer it 304 with no event, and a `stopping` published for it
+would stand until the next complete sync (#1870).
+
+Docker fails a stop whose kill's exit event is late, as for a box running nested
+containers, so a stop waits, bounded, for the container to exit and counts the
+exit as success (`stopWaitingOutExit`, which a snapshot build's stop shares). One still running fails, and publishes the state Docker reports
+rather than leave `stopping` behind.
+
+The channel deliberately has no `failed` — an exited container looks the same
 whether it was stopped on purpose or died, so failure is a judgement about an
 operation rather than something the runtime can observe. For the same reason a
 report carries no error message: what this channel feeds is the control plane's
@@ -801,14 +845,16 @@ ten concurrent requests produce one start.
 `power-down` is the fourth, and the one that is conditional
 ([ADR 26-10-16-337](../docs/adr/26-10-16-337-a-discobox-asks-to-sleep-and-names-when-to-wake.md)
 §5): the control plane sends it when a sandbox reported itself idle, asked
-to sleep, or reported its primary terminal's shell exited
-([ADR 26-11-16-372](../docs/adr/26-11-16-372-a-sandbox-powers-down-when-its-primary-terminals-shell-exits.md)), and under the same mutex the runtime asks the sandbox to confirm the
+to sleep, reported its primary terminal's shell exited
+([ADR 26-11-16-372](../docs/adr/26-11-16-372-a-sandbox-powers-down-when-its-primary-terminals-shell-exits.md)),
+or reported itself idle while waiting on a person (`blocked`,
+[ADR 26-12-02-054](../docs/adr/26-12-02-054-a-box-idle-while-waiting-on-a-person-powers-down-as-blocked-and-the-answer-wakes-it.md)), and under the same mutex the runtime asks the sandbox to confirm the
 reason, fresh — `POST .../autostop/confirm`, with a token the pool signs for the
 pool-only `autostop-confirm` scope alone (the scope that also signs the thaw's
 `autostop/resumed`, below). A sandbox that is not running, or
 does not confirm, is refused with a typed 409 (`sandbox-power-down-refused`)
-and nothing changes; a confirmed idle or exit is stopped, a confirmed sleep is frozen
-(stopped if the freeze fails), and the answer carries the wake the sandbox's
+and nothing changes; a confirmed idle or exit is stopped, a confirmed sleep or blocked is frozen
+(`PowerDownReason.Freezes`; stopped if the freeze fails), and the answer carries the wake the sandbox's
 confirmation named.
 
 **Suspended is a frozen container**
@@ -828,6 +874,20 @@ aside the wakes now due and the notes kept for the next start. Stop, restart, ar
 on a suspended sandbox as on a running one; Docker delivers the stop signal as
 it thaws. On a machine pool, `suspended` is a machine its provider paused
 (`StatusPaused`), which nothing here froze ([Machine Sandboxes](#machine-sandboxes)).
+
+**A start made for a wake names it to the sandbox**
+([ADR 26-12-05-903](../docs/adr/26-12-05-903-a-start-made-for-a-wake-names-it-and-the-sandbox-sets-it-aside-whatever-its-clock-says.md)).
+The control plane's scheduled wake sends `wakeAt` with its `startEpoch`, to an
+agent that declared `wakeStarts` on its status report (an older decoder
+refuses the field). `StartSandbox` hands it to `startLocked` on either
+runtime (`startWake`), and every other start passes zero. A thaw sends it in
+the `autostop/resumed` body (`afterThaw`, `tellResumed`). A boot sends it to
+the agent's pool-only `POST .../autostop/woken` once the agent answers,
+before the runtime-config document (`finishBoot`, `tellWoken`). The sandbox
+then sets aside the wake its own clock, if behind the control plane's, has
+not reached. A start that finds the sandbox running sends neither, and an
+agent that answers 404 has nothing to do. Neither call is the start's to
+fail.
 
 **The control plane decides what starts a sandbox, and this agent carries it
 out** (ADR 26-10-12-711 §2). Every sandbox-directed route — the HTTP proxy, the
@@ -918,7 +978,23 @@ its row on the strength of the response (ADR 0022 §§3, 5-6). They wait for tha
 lock only while their request lives (`lockPower` takes the request's context): the
 server stops waiting for a teardown's answer after a deadline, and a teardown
 queued behind a start that never finishes would otherwise run later, unasked,
-once for every retry the server sent (ADR 26-11-24-783 §3).
+once for every retry the server sent (ADR 26-11-24-783 §3). Every holder names
+its operation when it takes the lock, and one that holds it past five minutes
+(`powerHoldWarnAfter`) is logged with its sandbox, operation and age, again
+every five minutes until it lets go (ADR 26-12-02-430 §3).
+
+Every power-lock holder waits that way, and the request's life is bounded
+here too: a call the server bounds (a teardown, an update, a power
+instruction, a power-down) carries the time the server will wait in
+`X-Discobox-Call-Budget-Ms`, and the control-plane routes serve it for that
+long less a margin (`pkg/callbudget`, ADR 26-12-05-248 §3), and answer one
+stopped there 503 typed `call-budget-spent` (`NewError`), which the server
+reads as its own deadline expiring. A transport that
+does not carry the server's going away (an edge in front of the agent) would
+otherwise leave the call queued on the lock after the server cut it, to run
+after the retry the server sends and undo what that retry delivered. A
+request without the header (a create, a read, an older server) is served as
+it came.
 
 - `archive` removes the container and the sandbox's proxy material, keeps
   `data/config/secrets/sources`, and writes a `.discobox-archived` marker.
@@ -1067,9 +1143,10 @@ server ever originating a request into a sandbox itself. See
 [ADR 0030](../docs/adr/0030-pool-agent-polls-and-pushes-sandbox-agent-status.md).
 
 Between ticks the poller **waits on each running sandbox's ports, harness
-configuration and provisioning** (`statuswait.go`, [ADR 26-11-03-815](../docs/adr/26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md),
+configuration, provisioning and out-of-memory kills** (`statuswait.go`, [ADR 26-11-03-815](../docs/adr/26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md),
 [ADR 26-11-09-062](../docs/adr/26-11-09-062-a-harness-change-wakes-the-pool-like-a-port.md),
-[ADR 26-11-11-560](../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §6):
+[ADR 26-11-11-560](../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §6,
+[ADR 26-12-01-242](../docs/adr/26-12-01-242-an-out-of-memory-kill-in-a-box-is-recorded-by-its-sandbox-agent-and-reported-as-the-boxs-state.md) §3):
 one held `GET .../status/wait` per sandbox, with the same token. A waiter is
 started the moment the state watch reports a sandbox running (and stopped when
 it leaves running), and the tick starts and prunes them as a backstop — except
@@ -1077,7 +1154,8 @@ for a sandbox whose state changed after the tick listed, which its list is
 older than. The
 first call names no version and is answered at once; each after names the
 last one seen and is held by the agent until its ports, its harness
-configuration capture or a feature's provisioning state change, or its 25s
+configuration capture or a feature's provisioning state change, or an
+out-of-memory kill is recorded in it, or its 25s
 hold is up; the version is opaque and
 the pool never learns which moved it. A changed version — the first answer
 included, since a port may have been bound before the waiter connected — wakes the loop, which polls and
@@ -1349,8 +1427,13 @@ flowchart LR
   which wakes nothing); one it cannot be asked for keeps the state last seen,
   since a lost connection is not a stop. The state channel polls (no event
   stream), so a machine its provider stopped or paused with no call from
-  discobox is reported within a poll; a poll that cannot read every machine
-  publishes nothing rather than a sync that would report one gone.
+  discobox is reported within a poll. A machine whose state cannot be read
+  (no answer and none seen since the agent started, or an unreadable record)
+  is named `unread` in a complete sync rather than left out of it, which
+  would report it gone, and a delta says nothing of it, so the rest of the
+  pool is still reported (ADR 26-12-05-569). Only a poll that cannot list the
+  pool at all publishes nothing. `ListSandboxes` itself still fails on an
+  unreadable machine: its other readers take an absence as no machine.
 - **A machine its provider paused** (Archil at a sandbox's session limit;
   disco-vm ADR 26-11-21-438) is `StatusPaused`: held with its memory,
   running nothing. The pool froze nothing, so it is not `StatusSuspended`
@@ -1376,13 +1459,27 @@ flowchart LR
   place (§6's older agent restarts the machine); one still to
   be given a new root is stopped for it. Stop, archive and delete act on it as
   on a running one, the engine resuming it before its orderly shutdown.
+- **A stop or removal whose driver outlives its caller is abandoned**
+  ([ADR 26-12-02-430](../docs/adr/26-12-02-430-a-machine-stop-or-removal-whose-driver-outlives-its-request-is-abandoned-and-lets-go-of-the-power-lock.md)).
+  `engine.Stop` and `engine.Remove` run through `driveDown`, which stops
+  waiting once its caller's context ends. The call runs on, recorded per
+  machine in the process (`abandoned`) and marked in the lock tree
+  (`<machine>.abandoned`, a shared mark, so the agent a handover starts sees
+  it) until its driver returns, while its holder returns and lets go of the
+  power lock. Until then a stop that reads the
+  machine stopped is done without the driver (`offUnderAbandoned`). Any other
+  stop or removal, and every start, resume, freeze or create
+  (`awaitSandboxMachine`), waits for that call while its own context lives.
+  A teardown whose wait outlives its request is unanswered, not refused, so
+  the server retries it (ADR 26-11-24-783 §2). Both the abandon and the
+  call's eventual return are logged.
 - **A sleep and a suspend freeze the machine where its driver can**
   ([ADR 26-11-21-395](../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)),
   as a container is paused: on a driver that reports `Capabilities.Pause`
   (disco-vm ADR 26-11-21-438: boxd, archil, vz, hcs, disco-vm's docker,
-  fake), a confirmed sleep and a `suspend` call `engine.Pause`
-  (`freezeLocked`). A sleep stops where the driver cannot or the freeze
-  fails; a suspend is refused there (`ErrUnsupported`, 501) or returns the
+  fake), a confirmed sleep or blocked and a `suspend` call `engine.Pause`
+  (`freezeLocked`). A sleep or blocked stops where the driver cannot or the
+  freeze fails; a suspend is refused there (`ErrUnsupported`, 501) or returns the
   failure, never a stop. libkrun reports no pause, so a sleep there stays a
   stop.
   - **The pool records its freeze** (`machineRecord.Frozen`), written under
@@ -1551,6 +1648,16 @@ before:
   holds the pool listener's credential, never its own machine's. A file the
   server replaced is likewise a new revision, so a sandbox already up takes
   a replacement of a credential the edge refused without a restart.
+- **The probe** (`poolEdge.watch`, ADR 26-12-01-339 §§3–4): once a minute,
+  apart from the status report, the agent asks its own edge to take that
+  credential, `GET <pool URL>/healthz` over HTTP/1.1, bounded at 10 s. A `401`
+  is the edge refusing it, since the agent's health route answers without
+  its own authentication; any other answer is the edge taking it; no answer
+  learns nothing, and the verdict about the same credential stands. Each
+  status report carries the last verdict as its `sandboxEdge` condition
+  (`status` `accepted` or `refused`, the credential's `expires`, and for a
+  refusal `since` and `reason`), never the token. The server places a new
+  credential for one refused ([discovm](../server/providers/discovm/DESIGN.md)).
 
 The agent's own listener sets `X-Discobox-Pool-Agent`
 (`model.PoolAgentHeader`) on every response, in its `Front`, before
@@ -1687,6 +1794,81 @@ proxy's loopback control API, with a token it signs itself.
   owner's word that its data should go, and its trail is left to the proxy's
   age sweep and budget.
 
+## Runtime Observability
+
+A pool's three long-lived processes can be profiled as the server is
+([`server/DESIGN.md#runtime-observability`](../server/DESIGN.md#runtime-observability);
+[ADR 26-11-24-418](../docs/adr/26-11-24-418-a-pool-serves-pprof-on-its-loopback-and-an-admin-fetches-it-through-its-agent.md)).
+Each starts one [`pkg/pprofserve`](../pkg/pprofserve) listener, by the same
+rules as the server's: loopback checked as written and as bound, its own
+`http.Server` and mux, a fresh token per start, no write timeout, and a bind
+failure failing the process's start.
+
+```mermaid
+flowchart LR
+  admin["discobox admin pool pprof"] --> server["server: /pools/{pool}/pprof/{process}/{profile}"]
+  server -- "pool:pprof token" --> relay["agent relay (its router)"]
+  relay -- "token file, basic auth" --> agent["agent 127.0.0.1:17091"]
+  relay --> proxy["proxy unit 127.0.0.1:17092"]
+  relay --> mediator["mediator unit 127.0.0.1:17093"]
+```
+
+- **One pool setting, fixed addresses.** `Bootstrap.Profiling` is the pool's
+  `profiling` field, off unless set, and changing it places the host again.
+  On a profiled pool the agent serves on `proxyagent.PprofAgentAddress`, and
+  writes `DISCOBOX_PROXY_PPROF_LISTEN` and `DISCOBOX_MEDIATOR_PPROF_LISTEN`
+  into `proxy.env` for the two units. Neither unit reads the bootstrap. The
+  addresses are constants, not settings: the pool's loopback is its own, and
+  the relay finds each process by its fixed address. A change restarts the
+  agent and proxy (`bundle.BootstrapUnits`). The mediator is not restarted,
+  since that drains the pool's builds ([Pool-Shared Builds](#pool-shared-builds)),
+  so it takes the change at its next start. Until then the relay answers that
+  it is not serving profiles, or, once profiling is off, refuses to reach it
+  while its listener still serves on loopback behind its token.
+- **An older agent refuses it.** The field is left out of the bootstrap when
+  off, so an agent from before it still starts. One from before it that is
+  told profiling is on refuses its bootstrap (`DisallowUnknownFields`), so a
+  pool whose provider pins or overrides an agent bundle that old does not come
+  up until profiling is turned off again. A pool on the server's own bundle
+  gets an agent that reads it.
+- **Held by the active process.** The agent and the proxy start their
+  listener once they hold their active lock, and stop it, token and all,
+  before they let go of it on a drain
+  ([ADR 26-11-26-536](../docs/adr/26-11-26-536-a-disco-vm-pool-hands-over-to-its-new-agent-and-the-old-one-drains.md)
+  §3: a draining process accepts nothing new). The address and token file
+  are fixed, so a process taking over in place binds them only then. A
+  standby is not profiled, and neither is a process's startup before it is
+  active. Stopping is once (`pprofserve`): the draining process's exit must
+  not remove the token the one that took over has written. The mediator is
+  not handed over, and keeps its listener from its start.
+- **Tokens in the pool's identity directory.** Each process writes its own
+  token to `layout.Root.PoolPprofToken` (`pprof-<process>.token`, 0600, root's)
+  on start and removes it on stop. The identity tree is never mounted into a
+  sandbox.
+- **The relay is the only thing on the router.** `pprof_handlers.go` answers
+  `GET /api/project/{p}/pool/{p}/pprof/{process}/{profile}` for a token with
+  `pool:pprof`, which nothing else carries. It reads the process's token,
+  fetches `/debug/pprof/<profile>` from its address with no proxy and no
+  timeout but the request's, and relays the status, the type and the bytes
+  unchanged. The agent's own profile is fetched the same way. The pprof
+  handlers are never on this router, the channel or the tunnel. Its refusals
+  are problem+json: 404 for a pool with profiling off, a process or a profile
+  it does not serve, and 502 for a process that wrote no token or does not
+  answer. The control plane tells these from the text/plain 404 an older
+  agent's router answers.
+- **The token is kept even though no sandbox reaches the pool's loopback.** A
+  Docker pool's sandboxes are sibling containers in network namespaces of
+  their own, a VM pool's are the same inside its VM, and a machine pool's
+  sandboxes are machines. A sandbox's egress is refused the pool's own
+  loopback by the proxy (`errOwnLoopback`, tested for 17091–17093). No port
+  forward in this repository maps onto these ports: a Docker pool publishes
+  only its agent port, and a VM guest's vsock services are the Docker socket
+  and lifecycle splices. A relay or forward added later could still reach
+  them, and a profile shows every goroutine's stack and can stall the process.
+- **A wedged agent can't relay its own profile.** `admin pool console`, on a
+  pool that has one, reaches the listener from the pool's namespace with the
+  token.
+
 ## Worker-Local HTTP Server
 
 Once started, the pool agent runs an HTTP server for provider runtime
@@ -1721,6 +1903,10 @@ alone also accepts a token this pool issued to the sandbox it names
 other route does, since several require no scope at all. Sandbox operation handlers
 under this route own only local runtime work; control-plane persistence, user
 authorization, and desired-state orchestration remain outside this module.
+
+`.../sandboxes/{sandbox_id}/unix/attach` uses the same start-on-use proxy
+and checks the `unix:connect` scope before forwarding the socket path to
+the selected sandbox agent.
 
 `.../sandboxes/{sandbox_id}/tcp/attach` (scope `tcp:connect`) is the pool-agent
 side of ADR 0024's SSH `direct-tcpip` tunnel: it reuses the generic
@@ -1854,6 +2040,18 @@ flowchart TD
   neither arrived in the push's quarantine nor is reachable from its own
   namespaces. Git alone accepts a ref at any object the store holds. Its
   delivery does not move `refs/cache`, and it cannot fetch the remote view.
+- **Refresh** (`gitcache.Store.Refresh`, `POST …/sources/{slug}/refresh`,
+  ADR 26-11-24-142 §§1, 4). A pull's refresh form for a delivered namespace:
+  the same HTTPS fetch into temporary refs, anonymous or with a credential
+  lent for the request, then the cache's shared record of the remote and the
+  namespace's `refs/remotes/origin/*` and tags are written from what it
+  fetched — never `refs/heads/*`, never a delivery marker. Without a branch,
+  the namespace's remote-tracking branches the remote dropped are dropped;
+  with one, only it and the tags. Its namespace writes are made under
+  `writeShared`, each naming the value it read. It answers `refreshed` with
+  the refs it moved, `needs_credential`, `unreachable` or `missing_branch`.
+  It is the only refresh that drops a branch: a client's refresh is a push,
+  and pushes take no delete.
 - **The remote view** (`git-cache-remotes`) serves `refs/cache/*` with every
   namespace hidden, fetch-only: what a client fetches before it fetches the
   remote itself.
@@ -2305,7 +2503,11 @@ flowchart LR
   command refuses to seal a box with any feature not done or failed (as
   `discobox-provision wait` reads it), so no snapshot is committed that is
   not provisioned whole. The guest never powers itself off: the taker stops
-  the box in order and commits it.
+  the box in order and commits it. The command has sealed the box before it
+  returns, so one that overruns its grace and is killed is committed as it
+  stands. A Docker build's container is stopped as a sandbox's is, waiting
+  out an exit Docker gave up on (a build running nested containers); one
+  still running fails the build, committing nothing.
 - **The key** (`snapshotPlan`) is everything the snapshot holds depends on
   and nothing of the sandbox: the base (a Docker pool's sandbox base image
   ID; a machine pool's driver and the base its configuration names), the
@@ -2772,7 +2974,8 @@ flowchart LR
   credential broker answers the sandbox "unavailable" for the same two cases
   ([ADR 26-11-17-078](../docs/adr/26-11-17-078-a-control-plane-401-is-about-the-pool-and-is-transient.md)).
 - The same resolver reports back what an upstream made of a credential it
-  handed over: a `401` the proxy's retry could not save, and the clearance when
+  handed over: a `401`, or a status the harness declared refuses its login
+  there, that the proxy's retry could not save, and the clearance when
   one starts working again
   ([ADR 0132](../docs/adr/0132-a-credential-rejected-after-its-retry-is-recorded-against-its-secret.md)).
   A rejection names the sentinel and goes to
@@ -2842,7 +3045,15 @@ flowchart LR
   `generations`, #1022) rides with the set too, sent only to an agent that
   declared `sentinelGenerations`: it moves when the secret's value is replaced
   behind the sentinel, and the proxy drops a value it holds of another
-  generation rather than spending it. The resolve answer names the generation
+  generation rather than spending it. Each secret-bound variable's recorded
+  scopes and plan (`secretMetadata`, ADR 26-12-03-730) ride with the secret
+  environment, sent only to an agent that declared `secretMetadata`, empty
+  rather than left out; an update that leaves it out keeps what was recorded,
+  as from a control plane that predates it. They are
+  kept in the pool's own record, `secret-metadata.json` beside the sandbox's
+  tree, and the runtime-config document carries them
+  (`RuntimeConfig.SecretMetadata`) only to a sandbox whose status advertised
+  `secretMetadata`, as `rawSecrets` is gated. The resolve answer names the generation
   of the value it hands out, and a rejection report names it back. The watcher stages the new lists
   beside those of any sentinel leaving before it moves the sentinel set, so no
   sentinel is ever swappable without its lists. `Authorize` holds the request
@@ -2908,6 +3119,13 @@ flowchart LR
   became, so removing the judge sent nothing on it unjudged
   ([ADR 26-10-27-880](../docs/adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md)).
   A refusal says which, and the proxy records it as `route: <reason>`.
+- **Removing a sandbox SecretsFile no longer holds writes nothing.** Every
+  update reads, edits and writes it whole under one lock (`updateSecretsDoc`),
+  and the update says whether it changed anything. `RemoveSandboxPolicy` of a
+  sandbox with no entry left (an archive already removed it) writes nothing, so a
+  delete on a host whose state root has gone read-only fails on the data it
+  still has to remove, not on this file
+  ([ADR 26-12-05-146](../docs/adr/26-12-05-146-a-purge-that-keeps-failing-shows-its-last-error.md) §3).
 
 ## Agent Credentials
 
@@ -2956,8 +3174,8 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   it. A delegate part names no variable.
 - **The environment verb** (`Environment`) answers with every variable a
   credential is delivered in for the certificate's sandbox, and the sentinel
-  in each, so a process started before a grant takes up the new variable
-  (`discobox-access env`). It reads SecretsFile's `environment`, which
+  in each (a raw binding's file path, below), so a process started before a
+  grant takes up the new variable (`discobox-access env`). It reads SecretsFile's `environment`, which
   `sandboxruntime` writes (`SetSandboxEnvironment`, by
   `publishCredentialEnvironment`) whenever it records a sandbox's secret
   environment — on create and on every update that carries one — less the
@@ -2979,8 +3197,13 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   plane by the sentinel (`secretResolver.ResolveRaw`,
   `/pool-agent/{poolId}/resolve-sandbox-raw-secret`) and never written. One the
   control plane denies is left out. `Environment` names a file-delivered one
-  by its path (`sandboxconfig.RawSecretPath`) and leaves an env-delivered one
-  out: it never hands a process a value. `list` says which credentials the
+  by its path (`sandboxconfig.RawSecretPath`), and an env-delivered one's
+  path in `agentcreds.RawFileVar`'s variable, so a running harness's tool
+  calls can read it, unless a credential is delivered in a variable of that
+  name (ADR 26-12-01-794): it never hands a process a value. `list` and a
+  granted request's status carry that variable on the credential
+  (`fileVar`, `nameRawFiles`), decided from the same record by the same
+  rule (`rawFileVar`), so the CLI never decides it. `list` says which credentials the
   sandbox holds raw (`raw`); an agent cannot ask for one raw — only a person
   makes a binding raw.
 - **`policyPublisher` owns the proxy's per-client policy**, merging the
@@ -3227,8 +3450,11 @@ any container work, so a malformed request costs nothing.
   Docker's archive API into `working-root-carried.tar` at the sandbox
   tree's root, beside its volumes as `runtime-config.json` is, never in them
   (`stashWorkingRoot`: nothing but the directory, or a Docker mount over it,
-  is nothing to keep; a stash already there is kept; a failed copy fails the
-  removal and leaves the container). It survives an archive and leaves with
+  is nothing to keep; so is a container Docker has begun removing, dead or
+  `removing`, whose layer can no longer be read, so a removal a daemon
+  restart cut short after its layer went is finished rather than failing on
+  that read every time; a stash already there is kept; any other failed copy
+  fails the removal and leaves the container). It survives an archive and leaves with
   a delete; an export carries the volumes only, so not it. The next container built for the sandbox is
   given it, into its layer, with its owners, before it starts
   (`restoreWorkingRoot`), and the stash is removed; boot moves it onto the

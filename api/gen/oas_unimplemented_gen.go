@@ -407,14 +407,14 @@ func (UnimplementedHandler) DeleteSecretBinding(ctx context.Context, params Dele
 // DenyAPIAccessRequest implements deny-api-access-request operation.
 //
 // POST /projects/{projectId}/api-access-requests/{requestId}/deny
-func (UnimplementedHandler) DenyAPIAccessRequest(ctx context.Context, params DenyAPIAccessRequestParams) (r DenyAPIAccessRequestRes, _ error) {
+func (UnimplementedHandler) DenyAPIAccessRequest(ctx context.Context, req OptDenyRequestBody, params DenyAPIAccessRequestParams) (r DenyAPIAccessRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // DenyAdoptionRequest implements deny-adoption-request operation.
 //
 // POST /projects/{projectId}/adoption-requests/{requestId}/deny
-func (UnimplementedHandler) DenyAdoptionRequest(ctx context.Context, params DenyAdoptionRequestParams) (r DenyAdoptionRequestRes, _ error) {
+func (UnimplementedHandler) DenyAdoptionRequest(ctx context.Context, req OptDenyRequestBody, params DenyAdoptionRequestParams) (r DenyAdoptionRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -423,7 +423,7 @@ func (UnimplementedHandler) DenyAdoptionRequest(ctx context.Context, params Deny
 // Deny a secret request.
 //
 // POST /projects/{projectId}/secret-requests/{requestId}/deny
-func (UnimplementedHandler) DenySecretRequest(ctx context.Context, params DenySecretRequestParams) (r DenySecretRequestRes, _ error) {
+func (UnimplementedHandler) DenySecretRequest(ctx context.Context, req OptDenyRequestBody, params DenySecretRequestParams) (r DenySecretRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -432,7 +432,7 @@ func (UnimplementedHandler) DenySecretRequest(ctx context.Context, params DenySe
 // Deny a host trust request.
 //
 // POST /projects/{projectId}/trust-requests/{requestId}/deny
-func (UnimplementedHandler) DenyTrustRequest(ctx context.Context, params DenyTrustRequestParams) (r DenyTrustRequestRes, _ error) {
+func (UnimplementedHandler) DenyTrustRequest(ctx context.Context, req OptDenyRequestBody, params DenyTrustRequestParams) (r DenyTrustRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -456,9 +456,10 @@ func (UnimplementedHandler) DismissSecretRefreshRequest(ctx context.Context, par
 
 // ExportSandboxFiles implements export-sandbox-files operation.
 //
-// Streams regular files and directories under a files/ prefix, starting with the root directory
-// metadata, and ending with a required SHA256SUMS manifest. Links are dereferenced within the
-// selected source root. Ownership and special files are excluded.
+// Streams directory contents under a files/ prefix with root metadata and a required closing
+// SHA256SUMS manifest. With links enabled, the archive starts with DISCOBOX-COPY-LINKS, preserves
+// symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
+// linked tree.
 //
 // GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (UnimplementedHandler) ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (r ExportSandboxFilesRes, _ error) {
@@ -718,9 +719,10 @@ func (UnimplementedHandler) GetTrustRequest(ctx context.Context, params GetTrust
 //
 // Merges a restricted copy archive below the selected directory. Completed files remain after a
 // failed batch. Each file publishes atomically. Requires the final SHA256SUMS manifest and complete
-// body; rejects links, special entries, duplicate names and paths outside the root. Directory
-// metadata is finalized after children. preserve applies ordinary permissions and access and
-// modification times, never ownership or privileged bits.
+// body. The DISCOBOX-COPY-LINKS profile preserves links without following them. Special filesystem
+// members, duplicate names and paths outside the root are rejected. Directory metadata is finalized
+// after children. preserve applies ordinary permissions and access and modification times, never
+// ownership or privileged bits.
 //
 // PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (UnimplementedHandler) ImportSandboxFiles(ctx context.Context, req ImportSandboxFilesReq, params ImportSandboxFilesParams) (r ImportSandboxFilesRes, _ error) {
@@ -1123,8 +1125,11 @@ func (UnimplementedHandler) MoveSandboxFile(ctx context.Context, req *SandboxFil
 
 // PullSandboxSource implements pull-sandbox-source operation.
 //
-// Lend credentials for one HTTPS pull of the recorded source. Credentials are used inside this
-// request and never persisted. Sandbox callers cannot lend credentials.
+// Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this
+// request only and never persisted. Sandbox callers cannot lend credentials. For a source still
+// awaiting delivery the pull delivers it (202, the sandbox). For a delivered source it is a refresh
+// (200) of the source's remote-tracking branches and tags in the pool's cache, which the sandbox
+// fetches from its discobox remote; nothing in the sandbox moves.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
 func (UnimplementedHandler) PullSandboxSource(ctx context.Context, req *PullSandboxSourceBody, params PullSandboxSourceParams) (r PullSandboxSourceRes, _ error) {
@@ -1415,7 +1420,7 @@ func (UnimplementedHandler) SaveSandboxHarnessConfigChanges(ctx context.Context,
 //
 // Writes text and named keys to the terminal, in order, the way typing into an attach does, and
 // counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
-// for an exec with no terminal or closed input.
+// for an exec with no terminal or closed input, or whose program has exited.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
 func (UnimplementedHandler) SendSandboxExecInput(ctx context.Context, req *SandboxExecInputBody, params SendSandboxExecInputParams) (r SendSandboxExecInputRes, _ error) {
@@ -1526,9 +1531,11 @@ func (UnimplementedHandler) StopSandboxService(ctx context.Context, params StopS
 //
 // The project's sandbox state changes as server-sent events (ADR 26-10-29-316). An event is sent
 // when a sandbox is created or deleted, and when its existence, its power state, its display state,
-// the state of the program in its primary session, its tags or its name change; its data is a
-// SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its whole
-// project's stream, as it lists its sandboxes (ADR 26-11-01-560).
+// the state of the program in its primary session, its tags, its name, the requests it waits on a
+// person for, the refused credentials shown on it or the harness change it offers change; its data
+// is a SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its
+// whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused
+// credentials.
 // Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in
 // the order the changes committed, and reset. With no cursor the stream begins with the latest event
 // of every sandbox in the project - its current state - and goes on with each change. With a cursor
@@ -1691,9 +1698,10 @@ func (UnimplementedHandler) UpgradeSandbox(ctx context.Context, req *UpgradeSand
 // WaitSandboxExec implements wait-sandbox-exec operation.
 //
 // Blocks until one of the given conditions holds — a named harness hook event from this terminal,
-// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. Every
-// answer carries resumeAfter; a caller waiting longer asks again with it as until.after, so nothing
-// recorded between two calls is missed.
+// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. A
+// terminal whose program has exited answers exit whatever the wait names, since nothing else can
+// hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
+// until.after, so nothing recorded between two calls is missed.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
 func (UnimplementedHandler) WaitSandboxExec(ctx context.Context, req *SandboxExecWaitBody, params WaitSandboxExecParams) (r WaitSandboxExecRes, _ error) {

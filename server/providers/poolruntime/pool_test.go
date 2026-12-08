@@ -12,9 +12,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pool-agent/createprotocol"
 
 	"github.com/discobox-ai/discobox/pkg/imagecache"
@@ -196,11 +198,11 @@ type testRuntimeProvider struct {
 	// staticToken returns a lease without a token provider, so the agent
 	// client attaches its own claims-minting provider (asserted by tests).
 	staticToken bool
-	acquireErrs []error
+	acquireErrs []error // Fixed before the first acquire, indexed by attempt.
 	// unreachable fails every acquire once acquireErrs is spent, standing in
 	// for a pool host that never comes back.
 	unreachable  error
-	acquireCalls int
+	acquireCalls atomic.Int64
 	consoleCalls int
 	logCalls     int
 }
@@ -222,7 +224,7 @@ func (p *testRuntimeProvider) EnsurePool(ctx context.Context, _ *model.Project, 
 	return maker.Enroll(ctx, "box-key")
 }
 
-func (p *testRuntimeProvider) RepairPool(context.Context, *model.Project, *model.SandboxProviderInstance, *model.Pool, PoolMaker, string, func(context.Context) error) error {
+func (p *testRuntimeProvider) RepairPool(context.Context, *model.Project, *model.SandboxProviderInstance, *model.Pool, PoolMaker, string, func(context.Context) error, sandbox.HostStopped) error {
 	return nil
 }
 
@@ -249,13 +251,9 @@ func (p *testRuntimeProvider) OpenLogs(context.Context, *model.SandboxProviderIn
 }
 
 func (p *testRuntimeProvider) AcquirePoolAgentClient(context.Context, *model.Pool) (*transport.HTTPClientLease, error) {
-	p.acquireCalls++
-	if len(p.acquireErrs) > 0 {
-		err := p.acquireErrs[0]
-		p.acquireErrs = p.acquireErrs[1:]
-		if err != nil {
-			return nil, err
-		}
+	attempt := p.acquireCalls.Add(1) - 1
+	if attempt < int64(len(p.acquireErrs)) && p.acquireErrs[attempt] != nil {
+		return nil, p.acquireErrs[attempt]
 	}
 	if p.unreachable != nil {
 		return nil, p.unreachable
@@ -462,8 +460,8 @@ func TestPoolProviderAcquireHTTPClientReconcilesPoolAndRetries(t *testing.T) {
 	if manager.scheduledReconciles != 1 {
 		t.Fatalf("scheduled pool reconciles = %d, want 1", manager.scheduledReconciles)
 	}
-	if runtimeProvider.acquireCalls != 2 {
-		t.Fatalf("AcquirePoolAgentClient calls = %d, want 2", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() != 2 {
+		t.Fatalf("AcquirePoolAgentClient calls = %d, want 2", runtimeProvider.acquireCalls.Load())
 	}
 	if _, err := lease.AuthorizationToken(context.Background()); err != nil {
 		t.Fatalf("lease authorization token: %v", err)
@@ -508,8 +506,8 @@ func TestPoolProviderCreateWaitsForAPoolHostThatIsComingBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create on a pool host that came back: %v", err)
 	}
-	if runtimeProvider.acquireCalls != 4 {
-		t.Fatalf("AcquirePoolAgentClient calls = %d, want 4", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() != 4 {
+		t.Fatalf("AcquirePoolAgentClient calls = %d, want 4", runtimeProvider.acquireCalls.Load())
 	}
 	if manager.scheduledReconciles != 1 {
 		t.Fatalf("scheduled pool reconciles = %d, want 1", manager.scheduledReconciles)
@@ -534,8 +532,8 @@ func TestPoolProviderReportsWhyAPoolHostNeverCameBack(t *testing.T) {
 	if !errors.Is(err, notRunning) {
 		t.Fatalf("create error = %v, want %v", err, notRunning)
 	}
-	if runtimeProvider.acquireCalls < 2 {
-		t.Fatalf("AcquirePoolAgentClient calls = %d, want the wait to keep trying", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() < 2 {
+		t.Fatalf("AcquirePoolAgentClient calls = %d, want the wait to keep trying", runtimeProvider.acquireCalls.Load())
 	}
 }
 
@@ -628,8 +626,8 @@ func TestPoolProviderOnlyCreateWaitsForAPoolHost(t *testing.T) {
 	if !errors.Is(err, notRunning) {
 		t.Fatalf("AcquireHTTPClient error = %v, want %v without waiting", err, notRunning)
 	}
-	if runtimeProvider.acquireCalls != 2 {
-		t.Fatalf("AcquirePoolAgentClient calls = %d, want 2", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() != 2 {
+		t.Fatalf("AcquirePoolAgentClient calls = %d, want 2", runtimeProvider.acquireCalls.Load())
 	}
 }
 
@@ -689,8 +687,8 @@ func TestPoolProviderMarksAPoolForReconcileOnceWhileItsHostIsDown(t *testing.T) 
 		t.Fatalf("scheduled reconciles = %d, want 1 for three passes over the same unreachable pool", manager.scheduledReconciles)
 	}
 	// Every pass still looks at the driver — that is what the poll is for.
-	if runtimeProvider.acquireCalls < 3 {
-		t.Fatalf("driver acquires = %d, want one per pass at least", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() < 3 {
+		t.Fatalf("driver acquires = %d, want one per pass at least", runtimeProvider.acquireCalls.Load())
 	}
 }
 
@@ -1004,4 +1002,141 @@ func TestInitialIncompatibleAgentUsesRecoveryInsteadOfBootstrapSilence(t *testin
 		t.Fatalf("incompatible recovery after %d minutes: %v", calls, err)
 	}
 	lease.Release()
+}
+
+// heldPool is a ready pool whose agent reported it unschedulable, with a low
+// disk condition saying why; none when reason is empty.
+func heldPool(id, reason string) *model.Pool {
+	pool := activePool(id)
+	now := time.Now()
+	pool.StatusReportedAt = &now
+	pool.Schedulable = false
+	pool.HealthConditions = []poolhealth.Condition{{Type: poolhealth.TypeHost, Status: poolhealth.StatusOK}}
+	if reason != "" {
+		pool.HealthConditions = append(pool.HealthConditions, poolhealth.Condition{Type: poolhealth.TypeDisk, Status: poolhealth.StatusLow, Message: reason, Since: &now})
+	}
+	return pool
+}
+
+// A create on a pool whose agent holds it unschedulable for a reason it gives,
+// a nearly full disk, fails at once with that reason (ADR 26-11-26-003 §4):
+// no reconcile is kicked, since none frees a disk, and the placement budget is
+// not waited out.
+func TestPoolProviderCreateFailsAtOnceOnAPoolItsAgentHolds(t *testing.T) {
+	oldTimeout, oldInterval := poolCapacityWaitTimeout, poolCapacityPollInterval
+	poolCapacityWaitTimeout = time.Minute
+	poolCapacityPollInterval = time.Millisecond
+	t.Cleanup(func() { poolCapacityWaitTimeout, poolCapacityPollInterval = oldTimeout, oldInterval })
+
+	const reason = "the pool's disk is nearly full: 140.0 MiB free of 98.0 GiB, under the 4.9 GiB threshold; it takes no new boxes until space is freed"
+	manager := &fakePoolManager{pool: heldPool("pool-1", reason)}
+	provider := New(newTestRuntimeProvider(t, "project-1", "pool-1"), sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err := provider.Create(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
+	var held *sandbox.PoolUnschedulable
+	if !errors.As(err, &held) || held.Reason != reason || held.PoolID != "pool-1" {
+		t.Fatalf("create error = %v, want the agent's reason %q", err, reason)
+	}
+	if !errors.Is(err, sandbox.ErrNoSandboxCapacity) {
+		t.Fatalf("create error = %v, want it classed as no capacity", err)
+	}
+	if manager.scheduledReconciles != 0 {
+		t.Fatalf("scheduled pool reconciles = %d, want none", manager.scheduledReconciles)
+	}
+}
+
+// A pool that is on its way up when the create arrives, and whose agent then
+// reports it held, ends the wait with the agent's reason.
+func TestPoolProviderCreateStopsWaitingWhenThePoolsAgentHoldsIt(t *testing.T) {
+	oldTimeout, oldInterval := poolCapacityWaitTimeout, poolCapacityPollInterval
+	poolCapacityWaitTimeout = time.Minute
+	poolCapacityPollInterval = time.Millisecond
+	t.Cleanup(func() { poolCapacityWaitTimeout, poolCapacityPollInterval = oldTimeout, oldInterval })
+
+	const reason = "the pool's disk is nearly full"
+	coming := activePool("pool-1")
+	coming.Ready, coming.Schedulable = false, false
+	manager := &fakePoolManager{pool: coming}
+	provider := New(newTestRuntimeProvider(t, "project-1", "pool-1"), sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		manager.mu.Lock()
+		manager.pool = heldPool("pool-1", reason)
+		manager.mu.Unlock()
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err := provider.Create(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
+	var held *sandbox.PoolUnschedulable
+	if !errors.As(err, &held) || held.Reason != reason {
+		t.Fatalf("create error = %v, want the agent's reason %q", err, reason)
+	}
+}
+
+// A pool its agent holds names no reason when it is not ready: its reason is
+// the agent's word on a pool that is up, and a stale one never refuses a create.
+func TestHeldUnschedulableNeedsAReadyPoolWithAReason(t *testing.T) {
+	stale := heldPool("pool-1", "the pool's disk is nearly full")
+	stale.Ready = false
+	if err := heldUnschedulable(stale); err != nil {
+		t.Fatalf("held on a pool that is not ready = %v, want none", err)
+	}
+	unsaid := heldPool("pool-1", "")
+	if err := heldUnschedulable(unsaid); err != nil {
+		t.Fatalf("held on a pool whose agent reports no condition that is not ok = %v, want none", err)
+	}
+	schedules := heldPool("pool-1", "the pool's disk is nearly full")
+	schedules.Schedulable = true
+	if err := heldUnschedulable(schedules); err != nil {
+		t.Fatalf("held on a schedulable pool = %v, want none", err)
+	}
+}
+
+// A pool being replaced (registering) is on its way up: its previous agent's
+// last report of a full disk, still fresh, does not refuse a create, which
+// waits for the new pool as it would for any pool coming up. Replacing a pool
+// with a larger disk is how a full one is fixed.
+func TestPoolProviderCreateWaitsForAHeldPoolBeingReplaced(t *testing.T) {
+	oldTimeout, oldInterval := poolCapacityWaitTimeout, poolCapacityPollInterval
+	poolCapacityWaitTimeout = time.Minute
+	poolCapacityPollInterval = time.Millisecond
+	t.Cleanup(func() { poolCapacityWaitTimeout, poolCapacityPollInterval = oldTimeout, oldInterval })
+
+	replacing := heldPool("pool-1", "the pool's disk is nearly full")
+	replacing.SetState(model.PoolStateRegistering)
+	if err := heldUnschedulable(replacing); err != nil {
+		t.Fatalf("held on a registering pool = %v, want none", err)
+	}
+	manager := &fakePoolManager{pool: replacing}
+	provider := New(newTestRuntimeProvider(t, "project-1", "pool-1"), sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		manager.mu.Lock()
+		manager.pool = activePool("pool-1")
+		manager.schedulable = true
+		manager.mu.Unlock()
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, _, err := provider.Create(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"}); err != nil {
+		t.Fatalf("create on a held pool being replaced = %v, want it to wait for the new pool", err)
+	}
+}
+
+// A pool held for two conditions at once, a host that cannot write and a
+// nearly full disk, is refused with both messages: each condition says its
+// own (ADR 26-11-26-003 §3), and placement does not tell them apart.
+func TestHeldUnschedulableNamesEveryConditionThatIsNotOK(t *testing.T) {
+	pool := heldPool("pool-1", "the pool's disk is nearly full")
+	since := time.Now()
+	pool.HealthConditions[0] = poolhealth.Condition{Type: poolhealth.TypeHost, Status: poolhealth.StatusFailed, Message: "the pool's host cannot write its disk: read-only file system", Since: &since}
+	var held *sandbox.PoolUnschedulable
+	if err := heldUnschedulable(pool); !errors.As(err, &held) ||
+		held.Reason != "the pool's host cannot write its disk: read-only file system; the pool's disk is nearly full" {
+		t.Fatalf("held = %v, want both conditions' messages, the host's first as reported", err)
+	}
 }

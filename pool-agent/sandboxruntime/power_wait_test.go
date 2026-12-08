@@ -132,7 +132,7 @@ func TestABootOutlivesTheRequestThatBeganIt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	boot := runtime.beginBoot("sbx_1")
 	finished := make(chan error, 1)
-	go func() { finished <- runtime.finishBoot(ctx, "sbx_1", boot) }()
+	go func() { finished <- runtime.finishBoot(ctx, "sbx_1", boot, time.Time{}) }()
 	cancel()
 	select {
 	case err := <-finished:
@@ -177,7 +177,7 @@ func TestEnsureSandboxRunningWaitsForABootFoundUnderTheLock(t *testing.T) {
 		t.Fatalf("EnsureSandboxRunning returned %v while the boot was still under way", err)
 	case <-time.After(200 * time.Millisecond):
 	}
-	unlock, locked, _ := runtime.tryLockPower("sbx_1")
+	unlock, locked, _ := runtime.tryLockPower("sbx_1", "test")
 	if !locked {
 		t.Fatal("the power lock is held while a boot is waited out")
 	}

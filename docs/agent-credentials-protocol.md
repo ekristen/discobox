@@ -82,7 +82,11 @@ It is for a process that started before a binding — a harness's tool shell
 inherits the environment the harness was launched with, never a later one —
 to take the credential up: `eval "$(discobox-access env)"`. It never carries a
 value; in Discobox each one is the credential's sentinel, which only that
-sandbox's egress exchanges.
+sandbox's egress exchanges. A credential whose value a person handed over in a
+file is its variable and the file's path. One handed over in its variable is
+never its variable, which a process started before it arrived cannot have;
+it is `VAR_FILE` and the path of the file holding the value, unless a
+credential is delivered in a variable of that name, which keeps it.
 
 ## `list` — what am I allowed to use?
 
@@ -112,6 +116,9 @@ caller itself, so it has no `envVar`. `raw` (`env` or `file`) says a person
 handed over the value itself in `envVar`, or the path of a file holding it,
 rather than a placeholder; no request asks for that, it is the approver's choice
 ([ADR 26-10-27-840](adr/26-10-27-840-a-binding-may-hand-over-the-raw-value-held-in-memory-and-watched-for-at-the-proxy.md)).
+For `raw` `env`, `fileVar` is the variable the environment read names the
+value's file in, for a process started before it arrived; absent, that read
+names none for it. A granted request's credential carries it too.
 
 A credential in a variable may be held under several grants: the binding that
 delivers it and each addition stacking on it, granted with its own lifetime,
@@ -362,6 +369,16 @@ binding of that credential; the protocol is the same either way. Discobox
 reports an approval whose binding has since been removed as `denied`, and a
 request id that is not the calling sandbox's own as `not_found`.
 
+A denied request may carry `message`: what whoever denied it said with the
+denial, in plain text — why, and what to do instead. It is absent when they
+said nothing, and on a status that is not `denied`:
+
+```json
+{ "requestId": "req_1a2b…", "status": "denied",
+  "message": "too wide: ask for read-only on discobox-ai/vm only",
+  "use": { "status": "denied" } }
+```
+
 Blocking is the client's job (`--wait` on the CLI), built on this poll. There is
 no long-poll and no synchronous request primitive.
 
@@ -416,7 +433,8 @@ GET /v1/trusts/requests/{requestId}
   "pin": { "kind": "ca", "sha256": "…" } }
 ```
 
-`status` is `pending`, `granted`, `denied`, or `unneeded`. Each certificate in
+`status` is `pending`, `granted`, `denied`, or `unneeded`. A denied trust
+request may carry `message`, as a denied credential request does. Each certificate in
 `observedChain` carries `subject`, `issuer`, `dnsNames`, `ips`, `notBefore`,
 `notAfter`, `sha256` (of the DER, what a `ca` pin names), `spkiSha256` (of the
 public key, what a `leaf-spki` pin names), `isCA`, `selfSigned`, and `pem`.

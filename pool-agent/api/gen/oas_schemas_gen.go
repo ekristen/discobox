@@ -3306,6 +3306,69 @@ func (o OptNilPoolSandboxCreateRequestSecretEnv) Or(d PoolSandboxCreateRequestSe
 	return d
 }
 
+// NewOptNilPoolSandboxCreateRequestSecretMetadata returns new OptNilPoolSandboxCreateRequestSecretMetadata with value set to v.
+func NewOptNilPoolSandboxCreateRequestSecretMetadata(v PoolSandboxCreateRequestSecretMetadata) OptNilPoolSandboxCreateRequestSecretMetadata {
+	return OptNilPoolSandboxCreateRequestSecretMetadata{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilPoolSandboxCreateRequestSecretMetadata is optional nullable PoolSandboxCreateRequestSecretMetadata.
+type OptNilPoolSandboxCreateRequestSecretMetadata struct {
+	Value PoolSandboxCreateRequestSecretMetadata
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilPoolSandboxCreateRequestSecretMetadata was set.
+func (o OptNilPoolSandboxCreateRequestSecretMetadata) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilPoolSandboxCreateRequestSecretMetadata) Reset() {
+	var v PoolSandboxCreateRequestSecretMetadata
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilPoolSandboxCreateRequestSecretMetadata) SetTo(v PoolSandboxCreateRequestSecretMetadata) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilPoolSandboxCreateRequestSecretMetadata) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilPoolSandboxCreateRequestSecretMetadata) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v PoolSandboxCreateRequestSecretMetadata
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilPoolSandboxCreateRequestSecretMetadata) Get() (v PoolSandboxCreateRequestSecretMetadata, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilPoolSandboxCreateRequestSecretMetadata) Or(d PoolSandboxCreateRequestSecretMetadata) PoolSandboxCreateRequestSecretMetadata {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptNilPoolSandboxCreateRequestSentinelGenerations returns new OptNilPoolSandboxCreateRequestSentinelGenerations with value set to v.
 func NewOptNilPoolSandboxCreateRequestSentinelGenerations(v PoolSandboxCreateRequestSentinelGenerations) OptNilPoolSandboxCreateRequestSentinelGenerations {
 	return OptNilPoolSandboxCreateRequestSentinelGenerations{
@@ -3615,6 +3678,69 @@ func (o OptNilPoolSandboxUpdateRequestSecretEnv) Get() (v PoolSandboxUpdateReque
 
 // Or returns value if set, or given parameter if does not.
 func (o OptNilPoolSandboxUpdateRequestSecretEnv) Or(d PoolSandboxUpdateRequestSecretEnv) PoolSandboxUpdateRequestSecretEnv {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptNilPoolSandboxUpdateRequestSecretMetadata returns new OptNilPoolSandboxUpdateRequestSecretMetadata with value set to v.
+func NewOptNilPoolSandboxUpdateRequestSecretMetadata(v PoolSandboxUpdateRequestSecretMetadata) OptNilPoolSandboxUpdateRequestSecretMetadata {
+	return OptNilPoolSandboxUpdateRequestSecretMetadata{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilPoolSandboxUpdateRequestSecretMetadata is optional nullable PoolSandboxUpdateRequestSecretMetadata.
+type OptNilPoolSandboxUpdateRequestSecretMetadata struct {
+	Value PoolSandboxUpdateRequestSecretMetadata
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilPoolSandboxUpdateRequestSecretMetadata was set.
+func (o OptNilPoolSandboxUpdateRequestSecretMetadata) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilPoolSandboxUpdateRequestSecretMetadata) Reset() {
+	var v PoolSandboxUpdateRequestSecretMetadata
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilPoolSandboxUpdateRequestSecretMetadata) SetTo(v PoolSandboxUpdateRequestSecretMetadata) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilPoolSandboxUpdateRequestSecretMetadata) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilPoolSandboxUpdateRequestSecretMetadata) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v PoolSandboxUpdateRequestSecretMetadata
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilPoolSandboxUpdateRequestSecretMetadata) Get() (v PoolSandboxUpdateRequestSecretMetadata, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilPoolSandboxUpdateRequestSecretMetadata) Or(d PoolSandboxUpdateRequestSecretMetadata) PoolSandboxUpdateRequestSecretMetadata {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -6346,6 +6472,9 @@ type PoolSandboxCreateRequest struct {
 	// or container made again for it later gets the same. Absent when it has none, which leaves its box
 	// to the runtime's default.
 	Size OptSandboxSize `json:"size"`
+	// Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the
+	// credential (ADR 26-12-03-730). A variable whose secret records neither is absent.
+	SecretMetadata OptNilPoolSandboxCreateRequestSecretMetadata `json:"secretMetadata"`
 }
 
 // GetPullSources returns the value of PullSources.
@@ -6438,6 +6567,11 @@ func (s *PoolSandboxCreateRequest) GetSize() OptSandboxSize {
 	return s.Size
 }
 
+// GetSecretMetadata returns the value of SecretMetadata.
+func (s *PoolSandboxCreateRequest) GetSecretMetadata() OptNilPoolSandboxCreateRequestSecretMetadata {
+	return s.SecretMetadata
+}
+
 // SetPullSources sets the value of PullSources.
 func (s *PoolSandboxCreateRequest) SetPullSources(val OptBool) {
 	s.PullSources = val
@@ -6528,6 +6662,11 @@ func (s *PoolSandboxCreateRequest) SetSize(val OptSandboxSize) {
 	s.Size = val
 }
 
+// SetSecretMetadata sets the value of SecretMetadata.
+func (s *PoolSandboxCreateRequest) SetSecretMetadata(val OptNilPoolSandboxCreateRequestSecretMetadata) {
+	s.SecretMetadata = val
+}
+
 // The sentinels of this sandbox's raw bindings, keyed by sentinel (ADR 26-10-27-840): handles the
 // pool resolves the value by, to hand the sandbox and to watch its requests for, and never delivered
 // into it. Their route lists are in sentinelRoutes. Sent only when there are any, so a pool that
@@ -6552,6 +6691,19 @@ func (s *PoolSandboxCreateRequestSecretEnv) init() PoolSandboxCreateRequestSecre
 	m := *s
 	if m == nil {
 		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
+// Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the
+// credential (ADR 26-12-03-730). A variable whose secret records neither is absent.
+type PoolSandboxCreateRequestSecretMetadata map[string]SecretMetadata
+
+func (s *PoolSandboxCreateRequestSecretMetadata) init() PoolSandboxCreateRequestSecretMetadata {
+	m := *s
+	if m == nil {
+		m = map[string]SecretMetadata{}
 		*s = m
 	}
 	return m
@@ -6753,7 +6905,12 @@ type PoolSandboxOperationRequest struct {
 	// Admission epoch of an explicit start, or the wake epoch of a scheduled wake. The pool validates it
 	// with the control plane under its power lock before executing; omitted for actions.
 	StartEpoch OptInt64 `json:"startEpoch"`
-	Force      OptBool  `json:"force"`
+	// The time of the wake a scheduled wake's start was made for, as the control plane judged it due.
+	// When the start boots or thaws the sandbox, the pool tells the sandbox, which sets aside every wake
+	// due by it whatever its own clock says. Sent only to an agent that declared wakeStarts; omitted for
+	// every other start.
+	WakeAt OptDateTime `json:"wakeAt"`
+	Force  OptBool     `json:"force"`
 }
 
 // GetSchema returns the value of Schema.
@@ -6774,6 +6931,11 @@ func (s *PoolSandboxOperationRequest) GetSuspendId() OptString {
 // GetStartEpoch returns the value of StartEpoch.
 func (s *PoolSandboxOperationRequest) GetStartEpoch() OptInt64 {
 	return s.StartEpoch
+}
+
+// GetWakeAt returns the value of WakeAt.
+func (s *PoolSandboxOperationRequest) GetWakeAt() OptDateTime {
+	return s.WakeAt
 }
 
 // GetForce returns the value of Force.
@@ -6799,6 +6961,11 @@ func (s *PoolSandboxOperationRequest) SetSuspendId(val OptString) {
 // SetStartEpoch sets the value of StartEpoch.
 func (s *PoolSandboxOperationRequest) SetStartEpoch(val OptInt64) {
 	s.StartEpoch = val
+}
+
+// SetWakeAt sets the value of WakeAt.
+func (s *PoolSandboxOperationRequest) SetWakeAt(val OptDateTime) {
+	s.WakeAt = val
 }
 
 // SetForce sets the value of Force.
@@ -6864,7 +7031,9 @@ type PoolSandboxPowerDownRequest struct {
 	// stops it; sleep when it reported a sleep request, which a
 	// runtime that can freeze freezes and any other stops; exit
 	// when it reported its primary terminal's shell has exited,
-	// which always stops it.
+	// which always stops it; blocked when it reported itself idle
+	// while waiting on a person, which a runtime that can freeze
+	// freezes, as for sleep, and any other stops.
 	Reason PoolSandboxPowerDownRequestReason `json:"reason"`
 }
 
@@ -6882,13 +7051,16 @@ func (s *PoolSandboxPowerDownRequest) SetReason(val PoolSandboxPowerDownRequestR
 // stops it; sleep when it reported a sleep request, which a
 // runtime that can freeze freezes and any other stops; exit
 // when it reported its primary terminal's shell has exited,
-// which always stops it.
+// which always stops it; blocked when it reported itself idle
+// while waiting on a person, which a runtime that can freeze
+// freezes, as for sleep, and any other stops.
 type PoolSandboxPowerDownRequestReason string
 
 const (
-	PoolSandboxPowerDownRequestReasonIdle  PoolSandboxPowerDownRequestReason = "idle"
-	PoolSandboxPowerDownRequestReasonSleep PoolSandboxPowerDownRequestReason = "sleep"
-	PoolSandboxPowerDownRequestReasonExit  PoolSandboxPowerDownRequestReason = "exit"
+	PoolSandboxPowerDownRequestReasonIdle    PoolSandboxPowerDownRequestReason = "idle"
+	PoolSandboxPowerDownRequestReasonSleep   PoolSandboxPowerDownRequestReason = "sleep"
+	PoolSandboxPowerDownRequestReasonExit    PoolSandboxPowerDownRequestReason = "exit"
+	PoolSandboxPowerDownRequestReasonBlocked PoolSandboxPowerDownRequestReason = "blocked"
 )
 
 // AllValues returns all PoolSandboxPowerDownRequestReason values.
@@ -6897,6 +7069,7 @@ func (PoolSandboxPowerDownRequestReason) AllValues() []PoolSandboxPowerDownReque
 		PoolSandboxPowerDownRequestReasonIdle,
 		PoolSandboxPowerDownRequestReasonSleep,
 		PoolSandboxPowerDownRequestReasonExit,
+		PoolSandboxPowerDownRequestReasonBlocked,
 	}
 }
 
@@ -6908,6 +7081,8 @@ func (s PoolSandboxPowerDownRequestReason) MarshalText() ([]byte, error) {
 	case PoolSandboxPowerDownRequestReasonSleep:
 		return []byte(s), nil
 	case PoolSandboxPowerDownRequestReasonExit:
+		return []byte(s), nil
+	case PoolSandboxPowerDownRequestReasonBlocked:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -6925,6 +7100,9 @@ func (s *PoolSandboxPowerDownRequestReason) UnmarshalText(data []byte) error {
 		return nil
 	case PoolSandboxPowerDownRequestReasonExit:
 		*s = PoolSandboxPowerDownRequestReasonExit
+		return nil
+	case PoolSandboxPowerDownRequestReasonBlocked:
+		*s = PoolSandboxPowerDownRequestReasonBlocked
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -7161,6 +7339,9 @@ type PoolSandboxUpdateRequest struct {
 	// Replacement secret-bound environment variable name to sentinel placeholder map for a running
 	// sandbox.
 	SecretEnv OptNilPoolSandboxUpdateRequestSecretEnv `json:"secretEnv"`
+	// Replacement per-variable secret metadata (ADR 26-12-03-730), sent with secretEnv to an agent that
+	// declared secretMetadata. An empty map clears it; left out, the sandbox keeps what it was last sent.
+	SecretMetadata OptNilPoolSandboxUpdateRequestSecretMetadata `json:"secretMetadata"`
 }
 
 // GetSchema returns the value of Schema.
@@ -7218,6 +7399,11 @@ func (s *PoolSandboxUpdateRequest) GetSecretEnv() OptNilPoolSandboxUpdateRequest
 	return s.SecretEnv
 }
 
+// GetSecretMetadata returns the value of SecretMetadata.
+func (s *PoolSandboxUpdateRequest) GetSecretMetadata() OptNilPoolSandboxUpdateRequestSecretMetadata {
+	return s.SecretMetadata
+}
+
 // SetSchema sets the value of Schema.
 func (s *PoolSandboxUpdateRequest) SetSchema(val OptURI) {
 	s.Schema = val
@@ -7273,6 +7459,11 @@ func (s *PoolSandboxUpdateRequest) SetSecretEnv(val OptNilPoolSandboxUpdateReque
 	s.SecretEnv = val
 }
 
+// SetSecretMetadata sets the value of SecretMetadata.
+func (s *PoolSandboxUpdateRequest) SetSecretMetadata(val OptNilPoolSandboxUpdateRequestSecretMetadata) {
+	s.SecretMetadata = val
+}
+
 // Replacement raw sentinels keyed by sentinel, sent with sentinels when the sandbox has any; absent
 // with sentinels present removes them (ADR 26-10-27-840).
 type PoolSandboxUpdateRequestRawSecrets map[string]RawSentinel
@@ -7294,6 +7485,19 @@ func (s *PoolSandboxUpdateRequestSecretEnv) init() PoolSandboxUpdateRequestSecre
 	m := *s
 	if m == nil {
 		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
+// Replacement per-variable secret metadata (ADR 26-12-03-730), sent with secretEnv to an agent that
+// declared secretMetadata. An empty map clears it; left out, the sandbox keeps what it was last sent.
+type PoolSandboxUpdateRequestSecretMetadata map[string]SecretMetadata
+
+func (s *PoolSandboxUpdateRequestSecretMetadata) init() PoolSandboxUpdateRequestSecretMetadata {
+	m := *s
+	if m == nil {
+		m = map[string]SecretMetadata{}
 		*s = m
 	}
 	return m
@@ -7416,6 +7620,56 @@ func (s *PoolSourcePullRequest) SetWorkingPath(val OptString) {
 
 // SetCredential sets the value of Credential.
 func (s *PoolSourcePullRequest) SetCredential(val OptGitCredential) {
+	s.Credential = val
+}
+
+// Ref: #/components/schemas/PoolSourceRefreshRequest
+type PoolSourceRefreshRequest struct {
+	Key    string `json:"key"`
+	Remote string `json:"remote"`
+	// Refresh only this branch of the remote, and its tags. Absent refreshes every branch and tag, and
+	// drops the namespace's branches the remote no longer has.
+	Branch     OptString        `json:"branch"`
+	Credential OptGitCredential `json:"credential"`
+}
+
+// GetKey returns the value of Key.
+func (s *PoolSourceRefreshRequest) GetKey() string {
+	return s.Key
+}
+
+// GetRemote returns the value of Remote.
+func (s *PoolSourceRefreshRequest) GetRemote() string {
+	return s.Remote
+}
+
+// GetBranch returns the value of Branch.
+func (s *PoolSourceRefreshRequest) GetBranch() OptString {
+	return s.Branch
+}
+
+// GetCredential returns the value of Credential.
+func (s *PoolSourceRefreshRequest) GetCredential() OptGitCredential {
+	return s.Credential
+}
+
+// SetKey sets the value of Key.
+func (s *PoolSourceRefreshRequest) SetKey(val string) {
+	s.Key = val
+}
+
+// SetRemote sets the value of Remote.
+func (s *PoolSourceRefreshRequest) SetRemote(val string) {
+	s.Remote = val
+}
+
+// SetBranch sets the value of Branch.
+func (s *PoolSourceRefreshRequest) SetBranch(val OptString) {
+	s.Branch = val
+}
+
+// SetCredential sets the value of Credential.
+func (s *PoolSourceRefreshRequest) SetCredential(val OptGitCredential) {
 	s.Credential = val
 }
 
@@ -8274,6 +8528,35 @@ func (s *SandboxUser) SetUID(val OptInt64) {
 	s.UID = val
 }
 
+// What a bound credential was recorded to be, without being it (ADR 26-12-03-730).
+// Ref: #/components/schemas/SecretMetadata
+type SecretMetadata struct {
+	// What the grant may do, as recorded with the credential.
+	Scopes []string `json:"scopes"`
+	// The plan or account kind the grant belongs to.
+	SubscriptionType OptString `json:"subscriptionType"`
+}
+
+// GetScopes returns the value of Scopes.
+func (s *SecretMetadata) GetScopes() []string {
+	return s.Scopes
+}
+
+// GetSubscriptionType returns the value of SubscriptionType.
+func (s *SecretMetadata) GetSubscriptionType() OptString {
+	return s.SubscriptionType
+}
+
+// SetScopes sets the value of Scopes.
+func (s *SecretMetadata) SetScopes(val []string) {
+	s.Scopes = val
+}
+
+// SetSubscriptionType sets the value of SubscriptionType.
+func (s *SecretMetadata) SetSubscriptionType(val OptString) {
+	s.SubscriptionType = val
+}
+
 // One binding's say over a sentinel - its route lists, every one of which a request must pass, and
 // when it lapses. Grants are never merged into one list, so a blocked route refuses only within its
 // own grant.
@@ -8684,4 +8967,105 @@ func (s *SourceDelivery) SetHost(val OptString) {
 // SetPath sets the value of Path.
 func (s *SourceDelivery) SetPath(val OptString) {
 	s.Path = val
+}
+
+// Ref: #/components/schemas/SourceRefUpdate
+type SourceRefUpdate struct {
+	// The ref's name in the namespace, refs/remotes/origin/<branch> or refs/tags/<tag>.
+	Ref string `json:"ref"`
+	// What it named before; absent for a ref the refresh created.
+	Old OptString `json:"old"`
+	// What it names now; absent for a ref the refresh deleted.
+	New OptString `json:"new"`
+}
+
+// GetRef returns the value of Ref.
+func (s *SourceRefUpdate) GetRef() string {
+	return s.Ref
+}
+
+// GetOld returns the value of Old.
+func (s *SourceRefUpdate) GetOld() OptString {
+	return s.Old
+}
+
+// GetNew returns the value of New.
+func (s *SourceRefUpdate) GetNew() OptString {
+	return s.New
+}
+
+// SetRef sets the value of Ref.
+func (s *SourceRefUpdate) SetRef(val string) {
+	s.Ref = val
+}
+
+// SetOld sets the value of Old.
+func (s *SourceRefUpdate) SetOld(val OptString) {
+	s.Old = val
+}
+
+// SetNew sets the value of New.
+func (s *SourceRefUpdate) SetNew(val OptString) {
+	s.New = val
+}
+
+// Ref: #/components/schemas/SourceRefresh
+type SourceRefresh struct {
+	// Refreshed, needs_credential, unreachable, or missing_branch.
+	Status   string    `json:"status"`
+	Protocol OptString `json:"protocol"`
+	Host     OptString `json:"host"`
+	Path     OptString `json:"path"`
+	// The refs a refresh moved in the source's namespace.
+	Updates []SourceRefUpdate `json:"updates"`
+}
+
+// GetStatus returns the value of Status.
+func (s *SourceRefresh) GetStatus() string {
+	return s.Status
+}
+
+// GetProtocol returns the value of Protocol.
+func (s *SourceRefresh) GetProtocol() OptString {
+	return s.Protocol
+}
+
+// GetHost returns the value of Host.
+func (s *SourceRefresh) GetHost() OptString {
+	return s.Host
+}
+
+// GetPath returns the value of Path.
+func (s *SourceRefresh) GetPath() OptString {
+	return s.Path
+}
+
+// GetUpdates returns the value of Updates.
+func (s *SourceRefresh) GetUpdates() []SourceRefUpdate {
+	return s.Updates
+}
+
+// SetStatus sets the value of Status.
+func (s *SourceRefresh) SetStatus(val string) {
+	s.Status = val
+}
+
+// SetProtocol sets the value of Protocol.
+func (s *SourceRefresh) SetProtocol(val OptString) {
+	s.Protocol = val
+}
+
+// SetHost sets the value of Host.
+func (s *SourceRefresh) SetHost(val OptString) {
+	s.Host = val
+}
+
+// SetPath sets the value of Path.
+func (s *SourceRefresh) SetPath(val OptString) {
+	s.Path = val
+}
+
+// SetUpdates sets the value of Updates.
+func (s *SourceRefresh) SetUpdates(val []SourceRefUpdate) {
+	s.Updates = val
 }

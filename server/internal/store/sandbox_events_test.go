@@ -307,6 +307,49 @@ func TestPruneSandboxEvents(t *testing.T) {
 	}
 }
 
+// A prune that removes events gives the database's file back the pages it
+// freed, as every other delete since the last did (ADR 26-12-02-624 §3).
+func TestPruneSandboxEventsReclaimsFreePages(t *testing.T) {
+	ctx := context.Background()
+	s, db := newTestStoreWithDB(t, false)
+	createTestPool(t, s, "project-1", "pool-1")
+	if err := s.CreateSandbox(ctx, &model.Sandbox{ID: "sandbox-a", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteSandbox(ctx, "project-1", "sandbox-a"); err != nil {
+		t.Fatal(err)
+	}
+	freePages := func() int64 {
+		t.Helper()
+		var n int64
+		if err := db.Write.Raw("PRAGMA freelist_count").Scan(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, stmt := range []string{
+		"CREATE TABLE filler (body text)",
+		"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100) INSERT INTO filler SELECT printf('%.8000c', 'x') FROM n",
+		"DELETE FROM filler",
+	} {
+		if err := db.Write.Exec(stmt).Error; err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if freePages() == 0 {
+		t.Fatal("no free pages to give back")
+	}
+	if err := db.Write.Model(&model.SandboxEvent{}).Where("1 = 1").Update("at", time.Now().Add(-48*time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := s.PruneSandboxEvents(ctx, time.Now().Add(-24*time.Hour)); err != nil || removed == 0 {
+		t.Fatalf("prune removed %d, %v; want some", removed, err)
+	}
+	if n := freePages(); n != 0 {
+		t.Fatalf("%d free pages after the prune, want none", n)
+	}
+}
+
 // A sandbox from before events gets one, as an update, and only once.
 func TestBackfillSandboxEvents(t *testing.T) {
 	s, db := newTestStoreWithDB(t, false)
@@ -861,5 +904,65 @@ func TestSandboxCreatedEventCarriesTheSeededName(t *testing.T) {
 	}
 	if data := eventData(t, events[0]); data.Name != seeded || data.Handle != "kind_hawking" {
 		t.Fatalf("created data = %+v, want name %q and handle kind_hawking", data, seeded)
+	}
+}
+
+// An out-of-memory kill the sandbox's agent reports is a sandbox event, and
+// stays on the box's events once it stops: a stopped box's last kill is most
+// often why it stopped. The next boot's first status, which has none, clears
+// it (ADR 26-12-01-242 §3).
+func TestSandboxEventsCarryTheLastOutOfMemoryKill(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	createTestPool(t, s, "project-1", "pool-1")
+	sandbox := &model.Sandbox{ID: "sandbox-1", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "alpha"}
+	sandbox.DesiredState = model.DesiredStatePresent
+	sandbox.State = model.SandboxStateReady
+	sandbox.MemoryBytes = 2 << 30
+	if err := s.CreateSandbox(ctx, sandbox); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	report := func(seq int64, state string) {
+		t.Helper()
+		batch := store.SandboxStateReportBatch{PoolID: "pool-1", BootID: "boot-1", Sequence: seq, ReportedAt: time.Now().UTC(),
+			Reports: []store.SandboxStateReport{{SandboxID: sandbox.ID, State: state}}}
+		if _, err := s.ApplySandboxStateReports(ctx, batch); err != nil {
+			t.Fatalf("state report: %v", err)
+		}
+	}
+	report(1, model.SandboxRuntimeStateRunning)
+	cursor := sandboxEvents(t, s, 0)[len(sandboxEvents(t, s, 0))-1].Seq
+
+	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	status := model.RawJSON(`{"sources":[],"sessions":[],"ports":[],"observedAt":"2026-12-02T10:00:01Z",
+		"oomKills":{"count":2,"last":{"at":"2026-12-02T10:00:00Z","command":"node","pid":42,"terminalId":"ex_1","limit":"box"}}}`)
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, status, time.Now().UTC(), nil); err != nil {
+		t.Fatalf("agent status: %v", err)
+	}
+	events := sandboxEvents(t, s, cursor)
+	if len(events) != 1 {
+		t.Fatalf("after a kill: %+v, want one event", events)
+	}
+	want := model.SandboxOOMKill{At: at, Count: 2, Command: "node", PID: 42, TerminalID: "ex_1", Limit: model.SandboxOOMKillLimitBox, LimitBytes: 2 << 30}
+	if got := eventData(t, events[0]).OOMKill; got == nil || *got != want {
+		t.Fatalf("oomKill = %+v, want %+v", got, want)
+	}
+	cursor = events[0].Seq
+
+	report(2, model.SandboxRuntimeStateStopped)
+	events = sandboxEvents(t, s, cursor)
+	if len(events) != 1 || eventData(t, events[0]).OOMKill == nil {
+		t.Fatalf("after the box stopped: %+v, want the kill still reported", events)
+	}
+	cursor = events[0].Seq
+
+	report(3, model.SandboxRuntimeStateRunning)
+	cursor = sandboxEvents(t, s, cursor)[0].Seq
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{"sources":[],"sessions":[],"ports":[],"observedAt":"2026-12-02T11:00:00Z"}`), time.Now().UTC(), nil); err != nil {
+		t.Fatalf("agent status: %v", err)
+	}
+	events = sandboxEvents(t, s, cursor)
+	if len(events) != 1 || eventData(t, events[0]).OOMKill != nil {
+		t.Fatalf("after a new boot's first status: %+v, want the kill cleared", events)
 	}
 }

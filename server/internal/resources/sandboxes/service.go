@@ -16,8 +16,10 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/randomname"
 	"github.com/discobox-ai/discobox/pkg/requestprogress"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
+	"github.com/discobox-ai/discobox/pkg/sandboxuser"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 
@@ -97,13 +99,13 @@ func (s *Service) RegisterJobs(concurrency JobConcurrency) error {
 	if s.engine == nil {
 		return errors.New("reconcile engine is required")
 	}
-	if err := s.engine.Register(SandboxResourceType, s.NewSandboxReconciler(), reconcile.WithConcurrency(concurrency.Sandbox)); err != nil {
+	if err := s.engine.Register(SandboxResourceType, &sandboxReconcileJob{SandboxReconciler: s.NewSandboxReconciler(), service: s}, reconcile.WithConcurrency(concurrency.Sandbox)); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SentinelsResourceType, s.NewSentinelReconciler()); err != nil {
+	if err := s.engine.Register(SentinelsResourceType, s.NewSentinelReconciler(), reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey)); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SandboxProxyPolicyResourceType, &sandboxProxyPolicyReconciler{store: s.store, providers: s.sandboxProviders}); err != nil {
+	if err := s.engine.Register(SandboxProxyPolicyResourceType, &sandboxProxyPolicyReconciler{store: s.store, providers: s.sandboxProviders}, reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey)); err != nil {
 		return err
 	}
 	if err := s.engine.Register(SandboxPowerResourceType, &sandboxPowerReconciler{store: s.store, providers: s.sandboxProviders, now: time.Now}, reconcile.WithConcurrency(concurrency.Power)); err != nil {
@@ -160,8 +162,14 @@ func (s *Service) ListSandboxes(ctx context.Context, projectID, sourceRoot strin
 	return matchingTags(sandboxes, tags), nil
 }
 
+// generatedNameAttempts bounds the handles a create that names none draws
+// before giving up with 503: each is refused only by a sandbox already holding
+// it, which is rare even in a crowded project (ADR 26-11-19-859).
+const generatedNameAttempts = 8
+
 func (s *Service) CreateSandbox(ctx context.Context, projectID string, input services.CreateSandboxBody) (*model.Sandbox, error) {
-	config := input.Config
+	// An omitted config is an empty one (ADR 26-11-19-859).
+	config := input.Config.Value
 	// The name, description and tags the sandbox is created with are its meta
 	// file's first content, so they are checked as a meta change is, the name
 	// normalized as a change's is, before anything is created (ADR 0136,
@@ -199,6 +207,12 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 	if err != nil {
 		return nil, apperrors.NotFound(err, "provider instance not found")
 	}
+	// A pool whose provider type this server cannot build is never converged,
+	// so a sandbox placed on it would never be built: it takes none, as its
+	// provider takes no new pools (ADR 26-12-03-800 §3).
+	if s.sandboxProviders != nil && !s.sandboxProviders.Buildable(providerInstance.Type) {
+		return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("pool %q is on provider instance %q of type %q, which this server does not run, and takes no new sandboxes", pool.Name, providerInstance.Name, providerInstance.Type))
+	}
 	cpuVCPUs, memoryBytes, err := s.resolveSandboxSize(providerInstance, pool, config.CpuVcpus.Or(0), config.MemoryBytes.Or(0))
 	if err != nil {
 		return nil, err
@@ -208,8 +222,16 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 		return nil, err
 	}
 
-	if err := s.checkSandboxName(ctx, projectID, config.Name); err != nil {
-		return nil, err
+	// A create that names no handle is given one the server draws, and draws
+	// again when the index refuses it (ADR 26-11-19-859); a named one is kept
+	// as given, and checked as an update's is.
+	name, named := config.Name.Get()
+	if named {
+		if err := s.checkSandboxName(ctx, projectID, name); err != nil {
+			return nil, err
+		}
+	} else if name, err = randomname.Generate(); err != nil {
+		return nil, fmt.Errorf("draw sandbox name: %w", err)
 	}
 	// A discobox a sandbox creates is created as the user who created that
 	// sandbox (ADR 0140 §4).
@@ -290,6 +312,22 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 		accountOS = platform.Linux
 	}
 	user := services.SandboxUserToModel(config.User)
+	if !sandboxuser.Named(user.User()) {
+		// No account named, or one naming nothing (empty, or only blank
+		// strings, which boot reads as no user): an ordinary account, never the
+		// image's own user, which is root on the built-in image (ADR
+		// 26-11-19-859). Which one is the guest's, so a pool that has not said
+		// what its sandboxes run is waited for rather than judged as Linux:
+		// a Linux account recorded on a box placed on another platform would
+		// be refused there.
+		if sandboxPlatform.OS == "" {
+			return nil, apperrors.NewStatusError(http.StatusServiceUnavailable,
+				"the pool has not yet said which operating system its sandboxes run, which decides the account a sandbox with no user is given; try again shortly, or name the user")
+		}
+		if account, ok := sandboxuser.DefaultAccount(sandboxPlatform.OS); ok {
+			user = services.SandboxUserFieldsFrom(account)
+		}
+	}
 	if err := user.ValidateAccount(accountOS); err != nil {
 		return nil, err
 	}
@@ -329,7 +367,7 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 		CreatedBySandboxID: createdBySandboxID,
 		PoolID:             pool.ID,
 		Platform:           sandboxPlatform,
-		Name:               config.Name,
+		Name:               name,
 		Description:        services.OptStringPtr(config.Description),
 		// Recorded from the start, so the first listing and the created event
 		// carry them. Left unobserved, which the sandbox's first report of its
@@ -428,7 +466,34 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 			sandbox.SourceDeliveries[*entry.source.Slug] = sourcecache.Delivery{Status: "pending"}
 		}
 	}
-	return s.createSandboxIntent(ctx, sandbox, inlineSecrets, inline, prepared)
+	for attempt := 1; ; attempt++ {
+		// Each attempt records its own copy: a refused one rolled back its
+		// transaction but not what it did to the row it was handed (its
+		// generation).
+		row := *sandbox
+		created, err := s.createSandboxIntent(ctx, &row, inlineSecrets, inline, prepared)
+		if !errors.Is(err, store.ErrSandboxNameTaken) {
+			return created, err
+		}
+		if named {
+			// Taken since the check above, by a create that raced this one.
+			return nil, sandboxNameTaken(sandbox.Name)
+		}
+		if attempt == generatedNameAttempts {
+			return nil, apperrors.NewStatusError(http.StatusServiceUnavailable,
+				"every sandbox name drawn for this sandbox is taken in this project; try again, or name it")
+		}
+		if sandbox.Name, err = randomname.Generate(); err != nil {
+			return nil, fmt.Errorf("draw sandbox name: %w", err)
+		}
+	}
+}
+
+// sandboxNameTaken is the 409 a create or an update naming a handle another
+// sandbox in the project holds is refused with.
+func sandboxNameTaken(name string) error {
+	return apperrors.NewStatusError(http.StatusConflict,
+		fmt.Sprintf("a sandbox named %q already exists in this project", name))
 }
 
 // createHarnessPins is what a sandbox created on config is pinned to: its
@@ -647,7 +712,7 @@ func (s *Service) acquireSandboxHTTPClient(ctx context.Context, projectID, sandb
 		}
 		return nil, sandboxModel, apperrors.StatusError{
 			Status:  http.StatusConflict,
-			Message: fmt.Sprintf("sandbox pool is not reachable: pool=%s state=%s ready=%t", pool.ID, pool.State, pool.IsReady()),
+			Message: fmt.Sprintf("%s: pool=%s state=%s ready=%t", poolNotReachableRefusal, pool.ID, pool.State, pool.IsReady()),
 			// A pool that is not up yet is a condition a wait can resolve, and
 			// the sentinel is how an action's wait tells it apart from the
 			// refusals that are answers.
@@ -666,14 +731,20 @@ func (s *Service) acquireSandboxHTTPClient(ctx context.Context, projectID, sandb
 		// The row outlives the host: a pool whose container is being replaced,
 		// or whose agent has not passed its healthcheck yet, still reads ready
 		// until its agent is noticed gone. The driver that can see that says
-		// so, and it is the same condition as the gate above.
+		// so, and it is the same condition as the gate above, begun with the
+		// same words: a client waiting out the pool (discobox wait) knows the
+		// two by them alone, since the pool still reads ready (ADR 26-12-02-200 §6).
 		if errors.Is(err, sandbox.ErrPoolNotReachable) {
-			return nil, sandboxModel, apperrors.StatusError{Status: http.StatusConflict, Message: err.Error(), Cause: err}
+			return nil, sandboxModel, apperrors.StatusError{Status: http.StatusConflict, Message: poolNotReachableRefusal + ": " + err.Error(), Cause: err}
 		}
 		return nil, nil, err
 	}
 	return lease, sandboxModel, nil
 }
+
+// poolNotReachableRefusal begins the 409 a call into a sandbox is refused with
+// while its pool's agent is not there to ask. Clients match it: keep it.
+const poolNotReachableRefusal = "sandbox pool is not reachable"
 
 func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 	if len(scopes) == 0 {
@@ -710,8 +781,8 @@ func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 }
 
 // checkSandboxName refuses a handle (config.name) a create, or an update that
-// edits it, would give a box: an empty one, and one another box of the project
-// already answers to. A box's meta name is not this handle and is not checked.
+// edits it, would give a box: a blank one, and one another box of the project
+// already answers to. A create that gives none is drawn one instead. A box's meta name is not this handle and is not checked.
 // Names are unique within a project (idx_sandbox_project_name) because they
 // are an addressable handle, not just a label: the CLI takes one wherever it
 // takes a discobox, so a second box answering to the same name would make it
@@ -719,15 +790,14 @@ func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 // the authority that closes the race between two concurrent writes.
 func (s *Service) checkSandboxName(ctx context.Context, projectID, name string) error {
 	if strings.TrimSpace(name) == "" {
-		return apperrors.NewStatusError(http.StatusBadRequest, "sandbox name is required")
+		return apperrors.NewStatusError(http.StatusBadRequest, "sandbox name must not be blank")
 	}
 	taken, err := s.store.SandboxNameTaken(ctx, projectID, name)
 	if err != nil {
 		return err
 	}
 	if taken {
-		return apperrors.NewStatusError(http.StatusConflict,
-			fmt.Sprintf("a sandbox named %q already exists in this project", name))
+		return sandboxNameTaken(name)
 	}
 	return nil
 }
@@ -1070,6 +1140,7 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 		}
 	}
 	var upgradeGeneration int64
+	var checkedAutomaticUpgrade bool
 	policy := waitOnceRebuilding
 	if instruction == sandboxStart {
 		policy = waitForStartPool
@@ -1108,6 +1179,19 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 			epoch = &token
 			sb.WakeEpoch = token
 		}
+		if instruction == sandboxStart && !checkedAutomaticUpgrade {
+			sb, err = s.maybeRepinStoppedSandbox(ctx, sb, automaticRepinStart)
+			if err != nil {
+				return sb, err
+			}
+			checkedAutomaticUpgrade = true
+			if sb.WakeEpoch != *epoch {
+				return sb, apperrors.NewStatusError(http.StatusConflict, "start was superseded by a later instruction")
+			}
+			if sb.DesiredState != model.DesiredStatePresent {
+				return sb, apperrors.NewStatusError(http.StatusConflict, "sandbox is archived or being deleted")
+			}
+		}
 		provider, err := s.resolveProvider(ctx, sb)
 		if err != nil {
 			return sb, err
@@ -1138,7 +1222,7 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 		if instruction == sandboxStart {
 			startEpoch = epoch
 		}
-		if err := instructSandbox(ctx, s.store, provider, sb, instruction, startEpoch, suspendID); err != nil {
+		if err := instructSandbox(ctx, s.store, provider, sb, instruction, startEpoch, nil, suspendID); err != nil {
 			return sb, runtimeRefusal(err, instruction.String(), sb)
 		}
 		if instruction == sandboxSuspend {
@@ -1270,32 +1354,8 @@ func (s *Service) UpgradeSandbox(ctx context.Context, projectID, sandboxID strin
 	return sandbox, nil
 }
 
-// UpgradeHarnessConfigSandboxes moves this harness config's stopped sandboxes,
-// healthy or failed, onto the image and bundle it now resolves to (ADR 0082,
-// ADR 0121).
-//
-// It is the same operation as UpgradeSandbox, performed for a caller that is
-// not a person: the same sandboxRepin, applied through the same
-// recordSandboxIntent, decided by the same services.SandboxUpgradeTarget the
-// read path reports `upgrade.available` from. There is no automatic-upgrade
-// code path — there is an automatic *author* of the upgrade every sandbox
-// already had.
-//
-// Delivery is therefore also unchanged. The re-pin moves the pins, so the pool
-// agent rebuilds the container whose spec_fingerprint label no longer matches,
-// or restarts a delivered one into its moved platform
-// (SandboxManifest.DeliveredFingerprint), and — because it found that
-// container stopped — leaves it stopped (ADR 0021 §3). Nothing
-// here starts anything. A failed sandbox takes the same path: the recorded
-// intent clears its latched error, so the reconciler retries the create on the
-// new image instead of treating the failure as settled (ADR 0017 §4). One whose
-// client push never landed is left alone, because the retry could only park it
-// again.
-//
-// Best-effort per sandbox: one that cannot be re-pinned is logged and the rest
-// still move. A harness image landing must not be all-or-nothing across a
-// project, and the sandbox that missed it is picked up the next time its
-// harness image resolves, still reporting an available upgrade until then.
+// UpgradeHarnessConfigSandboxes handles a harness pin move. Healthy stopped
+// sandboxes are marked stale; settled failures retry immediately (ADR 0121).
 func (s *Service) UpgradeHarnessConfigSandboxes(ctx context.Context, projectID, harnessConfigID string) error {
 	harnessConfigID = strings.TrimSpace(harnessConfigID)
 	if harnessConfigID == "" {
@@ -1304,13 +1364,9 @@ func (s *Service) UpgradeHarnessConfigSandboxes(ctx context.Context, projectID, 
 	return s.upgradeStoppedSandboxes(ctx, projectID, harnessConfigID)
 }
 
-// UpgradeReleaseSandboxes moves every project's stopped sandboxes onto the
-// bundles the release's references now resolve to (ADR 26-10-16-423 §7). It
-// is UpgradeHarnessConfigSandboxes for the pins every sandbox shares, run when
-// a reference resolves to a digest it had not, as a server starting on a new
-// release first does.
+// UpgradeReleaseSandboxes handles a release bundle move for every project.
 func (s *Service) UpgradeReleaseSandboxes(ctx context.Context) error {
-	projects, err := s.store.ListProjects(ctx)
+	projects, err := s.store.WithPrimaryRead().ListProjects(ctx)
 	if err != nil {
 		return err
 	}
@@ -1469,59 +1525,37 @@ func (s *Service) pinAgentlessSandboxes(ctx context.Context) error {
 	return nil
 }
 
-// upgradeStoppedSandboxes re-pins a project's stopped sandboxes on one harness
-// config, or on any when harnessConfigID is empty, whose pins have moved.
+// upgradeStoppedSandboxes records deferred upgrades and retries settled
+// failures after a digest change. Each candidate is independent.
 func (s *Service) upgradeStoppedSandboxes(ctx context.Context, projectID, harnessConfigID string) error {
-	project, err := s.store.GetProject(ctx, projectID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil
-		}
-		return err
-	}
-	// Asked once, before any row is read: the policy is the project's answer to
-	// whether this happens at all (ADR 0082 §3), not a per-sandbox condition.
-	if !model.SandboxUpgradesAutomatically(project) {
+	project, err := s.store.WithPrimaryRead().GetProject(ctx, projectID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
-	candidates, err := s.store.ListStoppedSandboxes(ctx, projectID, harnessConfigID)
+	if err != nil || !model.SandboxUpgradesAutomatically(project) {
+		return err
+	}
+	candidates, err := s.store.WithPrimaryRead().ListStoppedSandboxes(ctx, projectID, harnessConfigID)
 	if err != nil {
 		return err
 	}
 	for i := range candidates {
 		sb := &candidates[i]
-		// A sandbox still owed a client push cannot be retried into anything but
-		// another wait: the create re-parks it at `awaiting_source` with a fresh
-		// deadline, it reads as starting while nobody pushes, and it fails again
-		// with the timeout in place of the cause it had (ADR 0121). A new image
-		// delivers no source, so there is nothing for the re-pin to fix.
 		if awaitingSourcePush(sb) {
 			continue
 		}
-		repin, err := s.currentRepin(ctx, sb)
+		repin, err := s.repinForRelease(ctx, sb, s.latestRelease())
+		if err == nil && repin.Available {
+			if sb.State == model.SandboxStateFailed {
+				_, err = s.recordAutomaticRepin(ctx, sb, repin, automaticRepinFailure)
+			} else {
+				err = s.store.MarkSandboxPinsStale(ctx, sb)
+			}
+		}
 		if err != nil {
-			slog.WarnContext(ctx, "skip automatic sandbox upgrade; cannot resolve target",
+			slog.WarnContext(ctx, "evaluate automatic sandbox upgrade after digest change",
 				"projectId", projectID, "sandboxId", sb.ID, "error", err)
-			continue
 		}
-		if !repin.Available {
-			continue
-		}
-		if _, err := s.recordSandboxIntent(ctx, projectID, sb.ID, model.DesiredStatePresent, false, repin.applyUpgrade); err != nil {
-			slog.WarnContext(ctx, "skip automatic sandbox upgrade; cannot record intent",
-				"projectId", projectID, "sandboxId", sb.ID, "error", err)
-			continue
-		}
-		configID := ""
-		if sb.HarnessConfigID != nil {
-			configID = *sb.HarnessConfigID
-		}
-		slog.InfoContext(ctx, "upgraded stopped sandbox to its current pins",
-			"projectId", projectID, "sandboxId", sb.ID, "harnessConfigId", configID,
-			"previousBundleDigest", sb.HarnessPin().Digest, "bundleDigest", repin.Harness.Bundle.Digest,
-			"previousPlatformBundleDigest", sb.PlatformPin().Digest, "platformBundleDigest", repin.Platform.Digest,
-			"previousAgentBundleDigest", sb.AgentBundleDigest, "agentBundleDigest", repin.Agent.Digest,
-			"retryingFailure", sb.ErrorMessage != nil || sb.State == model.SandboxStateFailed)
 	}
 	return nil
 }
@@ -1579,6 +1613,20 @@ func (r sandboxRepin) apply(sb *model.Sandbox) {
 // services.SandboxUpgradeTarget so this and the read path that reports an
 // available upgrade cannot answer differently.
 func (s *Service) currentRepin(ctx context.Context, sb *model.Sandbox) (sandboxRepin, error) {
+	// A release bundle that cannot be resolved now is no move of it: the
+	// re-pin still carries the harness's, and the sandbox keeps the platform
+	// and agent it has (SandboxPinTarget.Apply). Repair remains available
+	// during registry outages.
+	release, err := s.currentRelease(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "re-pin without the release's bundles; they cannot be resolved",
+			"projectId", sb.ProjectID, "sandboxId", sb.ID, "error", err)
+		release = services.ReleasePins{}
+	}
+	return s.repinForRelease(ctx, sb, release)
+}
+
+func (s *Service) repinForRelease(ctx context.Context, sb *model.Sandbox, release services.ReleasePins) (sandboxRepin, error) {
 	var config *model.HarnessConfig
 	var err error
 	adopt := ""
@@ -1590,22 +1638,11 @@ func (s *Service) currentRepin(ctx context.Context, sb *model.Sandbox) (sandboxR
 		if config != nil {
 			adopt = config.ID
 		}
-	} else if config, err = s.store.GetHarnessConfig(ctx, sb.ProjectID, strings.TrimSpace(*sb.HarnessConfigID)); err != nil {
+	} else if config, err = s.store.WithPrimaryRead().GetHarnessConfig(ctx, sb.ProjectID, strings.TrimSpace(*sb.HarnessConfigID)); err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			return sandboxRepin{}, err
 		}
 		config = nil
-	}
-	// A release bundle that cannot be resolved now is no move of it: the
-	// re-pin still carries the harness's, and the sandbox keeps the platform
-	// and agent it has (SandboxPinTarget.Apply). Repair is a recovery path,
-	// and a fan-out runs once per move; neither may be refused for a registry
-	// being away.
-	release, err := s.currentRelease(ctx)
-	if err != nil {
-		slog.WarnContext(ctx, "re-pin without the release's bundles; they cannot be resolved",
-			"projectId", sb.ProjectID, "sandboxId", sb.ID, "error", err)
-		release = services.ReleasePins{}
 	}
 	target, available := services.SandboxUpgradeTarget(sb, config, release)
 	if target.Empty() {
@@ -1641,7 +1678,7 @@ func (s *Service) currentRelease(ctx context.Context) (services.ReleasePins, err
 // of sandboxes made before every sandbox carried a harness config, which adopt
 // this one on upgrade — a legacy path, not a default.
 func (s *Service) fallbackHarnessConfig(ctx context.Context, projectID string) (*model.HarnessConfig, error) {
-	config, err := s.store.GetHarnessConfigBySlug(ctx, projectID, harnessdefs.ShellSlug)
+	config, err := s.store.WithPrimaryRead().GetHarnessConfigBySlug(ctx, projectID, harnessdefs.ShellSlug)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, nil
@@ -1651,15 +1688,19 @@ func (s *Service) fallbackHarnessConfig(ctx context.Context, projectID string) (
 	return config, nil
 }
 
+func (s *Service) latestRelease() services.ReleasePins {
+	if s.release == nil {
+		return services.ReleasePins{}
+	}
+	return s.release.LatestRelease()
+}
+
 // UpgradeBasis exposes what an upgrade is read against to the API mappers,
 // which report a sandbox's available upgrade and must give the same answer this
 // service applies. The release's bundles are the ones last resolved, never
 // asked for afresh: a read is not held up by a registry.
 func (s *Service) UpgradeBasis(ctx context.Context, projectID string) (services.SandboxUpgradeBasis, error) {
-	var basis services.SandboxUpgradeBasis
-	if s.release != nil {
-		basis.Release = s.release.LatestRelease()
-	}
+	basis := services.SandboxUpgradeBasis{Release: s.latestRelease()}
 	fallback, err := s.fallbackHarnessConfig(ctx, projectID)
 	basis.Fallback = fallback
 	return basis, err

@@ -16,7 +16,7 @@ import (
 // The decision and the setting commit together; requests survive sandbox purge,
 // closed as denied by system if still open (DenySandboxOpenRequestsTx).
 func (s *Store) CreateAPIAccessRequest(ctx context.Context, req *model.APIAccessRequest) error {
-	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if err := lockProject(tx, req.ProjectID); err != nil {
 			return err
 		}
@@ -39,7 +39,11 @@ func (s *Store) CreateAPIAccessRequest(ctx context.Context, req *model.APIAccess
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		return tx.Create(req).Error
+		if err := tx.Create(req).Error; err != nil {
+			return err
+		}
+		txStore.attentionChanged(req.RequesterSandboxID)
+		return nil
 	})
 }
 func (s *Store) GetAPIAccessRequest(ctx context.Context, projectID, requestID string) (*model.APIAccessRequest, error) {
@@ -65,7 +69,21 @@ func (s *Store) ListAPIAccessRequests(ctx context.Context, projectID, status, re
 	err = query.Order("created_at DESC").Find(&out).Error
 	return out, err
 }
-func (s *Store) DecideAPIAccessRequest(ctx context.Context, projectID, requestID, userID string, approve bool) (*model.APIAccessRequest, error) {
+
+// ApproveAPIAccessRequest records a person's approval.
+func (s *Store) ApproveAPIAccessRequest(ctx context.Context, projectID, requestID, userID string) (*model.APIAccessRequest, error) {
+	return s.decideAPIAccessRequest(ctx, projectID, requestID, userID, true, "")
+}
+
+// DenyAPIAccessRequest records a person's denial, with what it says to the box
+// that asked, if anything (ADR 26-12-04-993).
+func (s *Store) DenyAPIAccessRequest(ctx context.Context, projectID, requestID, userID, message string) (*model.APIAccessRequest, error) {
+	return s.decideAPIAccessRequest(ctx, projectID, requestID, userID, false, message)
+}
+
+// decideAPIAccessRequest writes either answer under the project lock: they
+// differ only in what an approval changes besides the request.
+func (s *Store) decideAPIAccessRequest(ctx context.Context, projectID, requestID, userID string, approve bool, message string) (*model.APIAccessRequest, error) {
 	var result *model.APIAccessRequest
 	err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if err := lockProject(tx, projectID); err != nil {
@@ -95,9 +113,11 @@ func (s *Store) DecideAPIAccessRequest(ctx context.Context, projectID, requestID
 		now := time.Now().UTC()
 		req.DecidedAt = &now
 		req.DecidedBy = userID
+		req.Message = message
 		if err := tx.Save(req).Error; err != nil {
 			return err
 		}
+		txStore.attentionChanged(req.RequesterSandboxID)
 		result = req
 		return nil
 	})

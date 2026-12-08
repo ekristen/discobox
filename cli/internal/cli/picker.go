@@ -295,9 +295,9 @@ func serverSandboxPickerItems(rows []serverSandbox, localHostID string, several 
 
 // listProjectSandboxCandidates is the candidate list of the commands that take
 // a discobox by name or offer a pick, on one server: what `discobox ls` lists,
-// less the archived discoboxes. Those remain in `discobox ls` and explicit
-// resource completion so they can be inspected and unarchived, but they have
-// no runtime and cannot be selected for an operation.
+// less the archived discoboxes. Those remain in `discobox ls --archived` and
+// explicit resource completion so they can be inspected and unarchived, but
+// they have no runtime and cannot be selected for an operation.
 func (a *App) listProjectSandboxCandidates(ctx context.Context, client *apiclientgen.Client, projectID string) ([]apimodel.Sandbox, error) {
 	sandboxes, err := a.listProjectSandboxes(ctx, client, projectID, sandboxFilter{})
 	if err != nil {
@@ -314,7 +314,7 @@ func (a *App) listProjectSandboxCandidates(ctx context.Context, client *apiclien
 
 // sandboxPickerItems renders the picker rows for sandboxes. A row's detail is
 // `discobox ls`'s answer in the same words: the runtime state, then whether the
-// working tree holds work — dirty, ready, applied, clean — then when it was
+// working tree holds work — dirty, ready, applied, partial, clean — then when it was
 // last touched. The git word is dropped rather than drawn as "-" when no agent
 // has reported: an empty column reads as a column in a table, but as noise in a
 // sentence.
@@ -539,10 +539,20 @@ type pickerOptions struct {
 	// whether that is the last of it; the picker polls until it says so. Nil is
 	// a prompt that never changes.
 	live func() (string, bool)
+	// kind names the question to a program driving the command (ADR
+	// 26-12-03-272 §3): stable, so the program knows how to draw it. Without
+	// one the question is never asked as an event, and fails as it would with
+	// nobody to ask.
+	kind string
+	// unanswered is the choice taken when a program will not answer (its
+	// stdin has ended), as the command takes it without a terminal. Empty
+	// fails with ambiguous.
+	unanswered string
 }
 
 // pickOne returns a sole choice immediately unless it needs confirmation.
 // The picker draws on stderr so stdout stays available for command output.
+// A command a program drives asks the program instead, as an event.
 func pickOne(cmd *cobra.Command, prompt string, items []pickerItem, opts pickerOptions) (string, error) {
 	askable := isTerminalStream(cmd.InOrStdin()) && isTerminalStream(cmd.ErrOrStderr())
 	switch {
@@ -550,6 +560,8 @@ func pickOne(cmd *cobra.Command, prompt string, items []pickerItem, opts pickerO
 		return items[0].id, nil
 	case len(items) == 0:
 		return "", errors.New(opts.empty)
+	case machineSessionFrom(cmd.Context()) != nil:
+		return machineSessionFrom(cmd.Context()).ask(cmd.Context(), prompt, items, opts)
 	case !askable:
 		return "", errors.New(opts.ambiguous)
 	}

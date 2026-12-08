@@ -13,6 +13,7 @@ import (
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/pkg/auditid"
+	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
@@ -182,7 +183,7 @@ func (s *routerTestServices) ListSandboxes(_ context.Context, projectID, sourceR
 func (s *routerTestServices) CreateSandbox(_ context.Context, projectID string, input services.CreateSandboxBody) (*model.Sandbox, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	config := input.Config
+	config := input.Config.Value
 
 	if projectID != s.project.ID {
 		return nil, apperrors.NewStatusError(http.StatusNotFound, "project not found")
@@ -199,12 +200,14 @@ func (s *routerTestServices) CreateSandbox(_ context.Context, projectID string, 
 		source = &converted
 	}
 	user := services.SandboxUserToModel(config.User)
+	sandboxID := id.NewString(id.PrefixProject)
 	sandbox := model.Sandbox{
-		ID:                id.NewString(id.PrefixProject),
-		ProjectID:         s.project.ID,
-		CreatedByUserID:   s.user.ID,
-		PoolID:            input.PoolId.Or(""),
-		Name:              config.Name,
+		ID:              sandboxID,
+		ProjectID:       s.project.ID,
+		CreatedByUserID: s.user.ID,
+		PoolID:          input.PoolId.Or(""),
+		// The real service draws a name for a create that gives none.
+		Name:              config.Name.Or(sandboxID),
 		Description:       services.OptStringPtr(config.Description),
 		ResourceLifecycle: model.ResourceLifecycle{DesiredState: model.DesiredStatePresent, State: model.SandboxStatePending, Generation: 1},
 		CreatedAt:         now,
@@ -554,7 +557,7 @@ func (s *routerTestServices) DeleteHarnessConfig(_ context.Context, projectID, c
 }
 
 func (s *routerTestServices) ListSandboxProviderCatalogItems(context.Context) ([]services.SandboxProviderCatalogItem, error) {
-	return []services.SandboxProviderCatalogItem{{ID: "digitalocean", Name: "DigitalOcean"}}, nil
+	return []services.SandboxProviderCatalogItem{{ID: "docker", Name: "Docker"}}, nil
 }
 
 func (s *routerTestServices) ListSandboxProviderInstances(_ context.Context, projectID string) ([]model.SandboxProviderInstance, error) {
@@ -730,6 +733,10 @@ func (s *routerTestServices) ListDNSAudit(context.Context, string, services.DNSA
 }
 
 func (s *routerTestServices) ListHTTPAudit(context.Context, string, services.HTTPAuditFilter) (*services.HTTPAuditResult, error) {
+	return nil, apperrors.NewStatusError(http.StatusNotImplemented, "not implemented")
+}
+
+func (s *routerTestServices) OpenPoolPprof(context.Context, string, string, string, string, int) (*sandbox.PoolProfile, error) {
 	return nil, apperrors.NewStatusError(http.StatusNotImplemented, "not implemented")
 }
 
@@ -967,7 +974,7 @@ func (s *routerTestServices) OpenSandboxEvents(context.Context, string, *int64) 
 	return nil, errors.New("not implemented")
 }
 
-func (s *routerTestServices) PullSandboxSource(context.Context, string, string, string, services.PullSandboxSourceBody) (*model.Sandbox, error) {
+func (s *routerTestServices) PullSandboxSource(context.Context, string, string, string, services.PullSandboxSourceBody) (*model.Sandbox, *sourcecache.Refresh, error) {
 	panic("not implemented")
 }
 

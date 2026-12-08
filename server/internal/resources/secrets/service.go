@@ -19,6 +19,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/bindingplan"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretformat"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -38,6 +39,11 @@ type Service struct {
 	// renewing collapses concurrent resolves of the same OAuth secret onto a single upstream renewal, so a rotating refresh token is
 	// spent once.
 	renewing singleflight.Group
+	// lifeMu guards stopped; work counts the renewals running detached from
+	// the callers that started them, which Stop waits for. See renew.
+	lifeMu  sync.Mutex
+	stopped bool
+	work    sync.WaitGroup
 	// renewals is, per secret ID, the value generation a rejection last forced
 	// a renewal of and when, which bounds how often a refused value may spend
 	// a refresh token. See renewedRecently.
@@ -53,7 +59,8 @@ type Service struct {
 
 // SecretHolders marks the sentinel delivery of discoboxes for reconcile,
 // inside the caller's transaction, so what a change gives or takes away
-// reaches each of them (ADR 26-10-27-880 §2). The sandbox service is one; it
+// reaches each of them (ADR 26-10-27-880 §2), and so an answer reaches the
+// discobox that asked. The sandbox service is one; it
 // is set after construction because it is built from this service.
 type SecretHolders interface {
 	// MarkSecretHoldersDirtyTx marks every discobox holding a secret, in the
@@ -62,6 +69,10 @@ type SecretHolders interface {
 	// MarkBindingHoldersDirtyTx marks every discobox the bindings' targets
 	// cover, in the transaction that made, changed or removed them.
 	MarkBindingHoldersDirtyTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID string, bindings []model.SecretBinding) error
+	// MarkRequestAnsweredTx marks the discobox that made a request, in the
+	// transaction that answers it, so one that went down waiting on the
+	// answer is started again (ADR 26-12-02-054 §4).
+	MarkRequestAnsweredTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, sandboxID string) error
 }
 
 func NewService(store *store.Store) *Service {
@@ -187,7 +198,7 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 	if err := checkTokenValue(secretType, input.Value); err != nil {
 		return nil, err
 	}
-	format, formatSet, err := sentinelFormat(input.Format)
+	format, formatSet, err := sentinelFormat(input.Format, input.Value.Token.Or(""))
 	if err != nil {
 		return nil, err
 	}
@@ -251,9 +262,18 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 			sec.Name = name
 		}
 		if input.Format.IsSet() {
-			// Cleared, the store reads the shape from the value again on this
-			// write, the way it does for a value nobody described.
-			if sec.Format, sec.FormatSet, err = sentinelFormat(input.Format); err != nil {
+			// The format is checked against the value it will stand for: the
+			// one this update writes, or else the one already stored. Cleared,
+			// there is nothing to check, and the store reads the shape from the
+			// value again on this write, the way it does for a value nobody
+			// described.
+			token := ""
+			if strings.TrimSpace(input.Format.Or("")) != "" {
+				if token, err = updatedToken(ctx, txStore, sec, input.Value); err != nil {
+					return err
+				}
+			}
+			if sec.Format, sec.FormatSet, err = sentinelFormat(input.Format, token); err != nil {
 				return err
 			}
 		}
@@ -756,12 +776,24 @@ func (s *Service) commitApproval(ctx context.Context, a *approvalWrite) error {
 		req.DecidedBy = a.actor
 		decidedAt := time.Now().UTC()
 		req.DecidedAt = &decidedAt
-		return txStore.UpdateSecretRequestIfPending(ctx, req)
+		if err := txStore.UpdateSecretRequestIfPending(ctx, req); err != nil {
+			return err
+		}
+		return s.markAnsweredTx(ctx, txStore, txDB, projectID, req.SandboxID)
 	})
 	if errors.Is(err, store.ErrGenerationConflict) {
 		return apperrors.NewStatusError(http.StatusConflict, "secret request status changed concurrently; refresh and try again")
 	}
 	return err
+}
+
+// markAnsweredTx marks the discobox that made a request, in the transaction
+// that answers it (SecretHolders.MarkRequestAnsweredTx).
+func (s *Service) markAnsweredTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, sandboxID string) error {
+	if s.holders == nil {
+		return nil
+	}
+	return s.holders.MarkRequestAnsweredTx(ctx, txStore, txDB, projectID, sandboxID)
 }
 
 // approvalGrant snapshots the independent authorization lists, never the value.
@@ -1052,10 +1084,15 @@ func (s *Service) markBindingHolders(ctx context.Context, txStore *store.Store, 
 	return s.holders.MarkBindingHoldersDirtyTx(ctx, txStore, txDB, bindings[0].ProjectID, bindings)
 }
 
-// DenySecretRequest denies every part of a pending request. A discobox
-// denies only a request with no delegate part, as it approves only one: a
-// request that has one is a person's to answer (ADR 26-11-02-022 §4).
-func (s *Service) DenySecretRequest(ctx context.Context, projectID, requestID string) error {
+// DenySecretRequest denies every part of a pending request, with the
+// answerer's message to the discobox that asked, if any (ADR 26-12-04-993). A
+// discobox denies only a request with no delegate part, as it approves only
+// one: a request that has one is a person's to answer (ADR 26-11-02-022 §4).
+func (s *Service) DenySecretRequest(ctx context.Context, projectID, requestID, message string) error {
+	message, err := services.DenialMessage(message)
+	if err != nil {
+		return err
+	}
 	req, err := s.store.GetSecretRequest(ctx, projectID, requestID)
 	if err != nil {
 		return apperrors.NotFound(err, "secret request not found")
@@ -1067,6 +1104,7 @@ func (s *Service) DenySecretRequest(ctx context.Context, projectID, requestID st
 	if principal.Type == auth.PrincipalTypeSandbox && req.Delegate.Asked {
 		return errDiscoboxAnswersDelegation
 	}
+	req.Message = message
 	return s.commitApproval(ctx, &approvalWrite{req: req, actor: principal.Actor()})
 }
 
@@ -1286,8 +1324,8 @@ func (s *Service) handOut(ctx context.Context, r resolved) (*model.SandboxSecret
 
 // standingBinding is the binding a sentinel was delivered under and its
 // parent, when it still stands for the sandbox at now: present, a use of the
-// sentinel's secret, on a level covering the sandbox, live, and under a live
-// parent when it has one.
+// sentinel's secret, on a level covering the sandbox, live, in a variable the
+// discobox does not run on, and under a live parent when it has one.
 func (s *Service) standingBinding(ctx context.Context, sandbox *model.Sandbox, assignment *model.SandboxSecret, now time.Time) (*model.SecretBinding, *model.SecretBinding, bool, error) {
 	if assignment.BindingID == "" {
 		return nil, nil, false, nil
@@ -1299,7 +1337,11 @@ func (s *Service) standingBinding(ctx context.Context, sandbox *model.Sandbox, a
 	if err != nil {
 		return nil, nil, false, err
 	}
-	if !binding.Use || binding.SecretID != assignment.SecretID || !binding.Live(now) || !store.Covers(store.SandboxBindingTargets(sandbox), binding, false) {
+	// A binding in a variable the discobox runs on, stored before one was
+	// refused, never applies (#1545): a row a discobox still holds for one
+	// resolves nothing while it waits to be materialized away.
+	if !binding.Use || binding.SecretID != assignment.SecretID || !binding.Live(now) || !store.Covers(store.SandboxBindingTargets(sandbox), binding, false) ||
+		sandboxconfig.RuntimeEnvVar(binding.EnvName) {
 		return nil, nil, false, nil
 	}
 	if binding.ParentID == "" {
@@ -1477,15 +1519,39 @@ func isUniqueViolation(err error) bool {
 // setting it to empty goes back to. A template that does not parse is refused
 // here rather than stored, since the minter would quietly fall back to the
 // default shape and the person would never learn their template was ignored.
-func sentinelFormat(in apigen.OptString) (string, bool, error) {
+// A format is stored in the clear, so one that copies the token's bytes past
+// its prefix is refused too (secretformat.CheckValue), for every client the
+// way the console refuses it; CheckValue's warning, a format the value itself
+// does not fit, stays the console's hint.
+func sentinelFormat(in apigen.OptString, token string) (string, bool, error) {
 	format := strings.TrimSpace(in.Or(""))
 	if format == "" {
 		return "", false, nil
 	}
-	if _, err := secretformat.ParseChosen(format); err != nil {
+	tmpl, err := secretformat.ParseChosen(format)
+	if err != nil {
+		return "", false, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("invalid format: %v", err))
+	}
+	if _, err := secretformat.CheckValue(tmpl, token); err != nil {
 		return "", false, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("invalid format: %v", err))
 	}
 	return format, true, nil
+}
+
+// updatedToken is the token a secret holds once an update is written: the
+// update's own when it sets a value, otherwise the one stored.
+func updatedToken(ctx context.Context, txStore *store.Store, sec *model.Secret, value apigen.OptSecretValue) (string, error) {
+	if v, ok := value.Get(); ok {
+		return v.Token.Or(""), nil
+	}
+	stored, err := txStore.OpenSecretValue(ctx, sec)
+	if err != nil {
+		return "", fmt.Errorf("decrypt secret: %w", err)
+	}
+	if stored == nil {
+		return "", nil
+	}
+	return stored.Token, nil
 }
 
 // planBinding is a binding as bindingplan reads it.

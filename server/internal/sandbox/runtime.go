@@ -25,6 +25,9 @@ import (
 // orchestration, authorization, and API shape.
 type Provider interface {
 	PullSource(context.Context, SandboxRef, sourcecache.PullRequest) (sourcecache.Delivery, error)
+	// RefreshSource has the pool refresh a delivered source's namespace of
+	// its cache from the source's remote (ADR 26-11-24-142 §4).
+	RefreshSource(context.Context, SandboxRef, sourcecache.RefreshRequest) (sourcecache.Refresh, error)
 	Initialize(ctx context.Context, instance *model.SandboxProviderInstance) error
 	Close() error
 	Definition() ProviderDefinition
@@ -146,6 +149,11 @@ type SandboxRef struct {
 	// start's admission epoch, or the wake epoch a scheduled wake was read on
 	// (ADR 26-11-15-829 §3). Nil for actions, which have their own policy.
 	StartEpoch *int64
+	// WakeAt is the wake a scheduled wake's start was made for, as the
+	// control plane judged it due: the pool tells the sandbox it boots or
+	// thaws, which sets aside every wake due by it whatever its own clock
+	// says (ADR 26-12-05-903 §1). Nil for every other start and instruction.
+	WakeAt *time.Time
 	// SuspendID identifies one successful-freeze completion across lost responses.
 	SuspendID    string
 	SuspendEpoch int64
@@ -257,6 +265,10 @@ type CreateOptions struct {
 	// change (rotation, grant approval, OAuth refresh) without touching the
 	// sandbox's static config.
 	SecretEnv map[string]string
+	// SecretMetadata is, per SecretEnv variable, what its credential was
+	// recorded to be: scopes and plan, never the credential (ADR
+	// 26-12-03-730). It travels with SecretEnv.
+	SecretMetadata map[string]sandboxconfig.SecretMetadata
 	// Egress is the sandbox's effective egress policy (ADR 26-10-01-032),
 	// merged from its levels. The provider records it with the pool proxy
 	// before the container is built; a later change arrives by Update.
@@ -385,6 +397,10 @@ type UpdateOptions struct {
 	// non-nil map removes every variable, as the last sentinel binding going,
 	// or turning raw, must.
 	SecretEnv map[string]string
+	// SecretMetadata replaces the per-variable metadata along with SecretEnv,
+	// and is sent, empty rather than left out, whenever SecretEnv is, to a
+	// pool that declared it takes it. It mirrors CreateOptions.SecretMetadata.
+	SecretMetadata map[string]sandboxconfig.SecretMetadata
 }
 
 // ResolvedHarnessConfig is the sandbox-local harness configuration captured
@@ -574,6 +590,26 @@ type HTTPAuditExchangeDetail struct {
 	StreamDroppedBytes  int64  `json:"streamDroppedBytes"`
 }
 
+// PoolProfile is a profile one of a pool's processes served, as its agent
+// relayed it. The caller closes Body, which holds the transport it is read
+// over.
+type PoolProfile struct {
+	Body        io.ReadCloser
+	ContentType string
+}
+
+// HostStopped is how a pool repair says it stopped the host the pool's boxes
+// run in, which loses every process in them: for a pool VM, that it stopped
+// the VM to replace it (ADR 26-12-02-200 §1). The provider calls it once,
+// as soon as the host is stopped and before it starts a new one, so the
+// repair is recorded before the new host's agent can report a box; whatever
+// the repair then does, the boxes were stopped. cause is the provider's one
+// line on why. Every box the repair stopped is sent it
+// (model.SandboxPoolRestart), and a box may read every other box of its
+// project, so it is fixed words of the provider's own, never an error's
+// text: that is pool error text a box is not sent.
+type HostStopped func(ctx context.Context, cause string)
+
 // PoolRuntime is the provider surface for a pool's own runtime host: the pool
 // is its own runtime host, so these converge and operate one container/VM/pod.
 // The caller owns pool lifecycle persistence and job semantics. RepairPool is
@@ -583,7 +619,9 @@ type HTTPAuditExchangeDetail struct {
 // must call it before preloading images or launching a new agent.
 type PoolRuntime interface {
 	ReconcilePool(ctx context.Context, manager PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, begin func(context.Context) error) error
-	RepairPool(ctx context.Context, manager PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error) error
+	// RepairPool calls hostStopped when it stops the host the pool's boxes
+	// run in (HostStopped).
+	RepairPool(ctx context.Context, manager PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error, hostStopped HostStopped) error
 	RemovePool(ctx context.Context, manager PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool) error
 	// ClearCache stops every running sandbox on the pool and empties the pool's
 	// caches, returning the sandboxes it stopped. The pool agent does the work
@@ -604,6 +642,13 @@ type PoolRuntime interface {
 	// sandboxID when it is set. A row outside that scope, or with no such
 	// artifact, is ErrNotFound.
 	OpenHTTPAuditArtifact(ctx context.Context, pool *model.Pool, sandboxID string, id auditid.ExchangeID, artifact string) (*HTTPAuditArtifact, error)
+	// OpenPprof fetches one profile from one of the pool's processes through
+	// its agent's relay (ADR 26-11-24-418 §3): process is agent, proxy or
+	// mediator, profile a name the standard pprof set serves, and seconds what
+	// a CPU profile or trace samples, zero leaving the process's default. Like
+	// the audit reads it never reconciles the pool. An agent too old to relay
+	// is ErrPoolAgentUnsupported; the agent's own refusals keep their status.
+	OpenPprof(ctx context.Context, pool *model.Pool, process, profile string, seconds int) (*PoolProfile, error)
 	// ListDNSAudit reads the DNS queries the pool answered for its sandboxes,
 	// newest first, through the pool agent, narrowed as ListHTTPAudit is. An
 	// agent too old to have the operation is ErrPoolAgentUnsupported.
@@ -757,6 +802,10 @@ const (
 	// PowerDownExit is a sandbox whose primary terminal's shell exited: the
 	// person has left it, so it is always stopped (ADR 26-11-16-372 §2).
 	PowerDownExit PowerDownReason = model.SandboxPowerDownExit
+	// PowerDownBlocked is a sandbox idle for its timeout while waiting on a
+	// person: frozen where the runtime can, as for sleep, stopped otherwise,
+	// and woken when the person answers (ADR 26-12-02-054 §§3–4).
+	PowerDownBlocked PowerDownReason = model.SandboxPowerDownBlocked
 )
 
 // Wake is when a sandbox asked to be started again, and the file that asked;

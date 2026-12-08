@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/proxy/gateway"
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
@@ -83,6 +84,8 @@ type requestMeta struct {
 	start    time.Time
 	client   clientIdentity
 	cacheHit bool
+	// upgradeOffers is the sanitized handshake as the client offered it.
+	upgradeOffers []string
 	// inspect is the upgrade request a WebSocket route of the client's
 	// credentials covers, whose connection's messages are inspected
 	// (planInspection); nil for every other request.
@@ -135,10 +138,11 @@ type requestMeta struct {
 	// against (ADR 26-10-13-595). The retry does not rewrite it: it goes to the
 	// same URL with the same sentinels.
 	reportSentinels []string
-	// declaredSentinels is the subset of reportSentinels whose harness named
-	// the requests that answer for its login, and this is one of them: a
-	// refusal of it is retried whatever status says so (retryRejectedSwap).
-	declaredSentinels []string
+	// refusing is, for the reportSentinels whose harness declared them on
+	// this request, the statuses besides 401 that mean the upstream refused
+	// it (secrets.Result.Refusing, ADR 26-12-01-379 §2). Like reportSentinels,
+	// the retry does not rewrite it.
+	refusing map[string][]int
 	// generations is the value generation each swapped sentinel's value was
 	// (secrets.Result.Generations), what a report about it names. A retry
 	// replaces it with the one the retry sent.
@@ -234,8 +238,8 @@ type connectTunnel struct {
 // names another host would have a credential bound to that host sent to the
 // tunnel's.
 func (t *connectTunnel) misdirected(req *http.Request) bool {
-	want := authorityHostname(t.authority)
-	return authorityHostname(req.Host) != want || authorityHostname(req.URL.Host) != want
+	want := hostscope.Normalize(t.authority)
+	return hostscope.Normalize(req.Host) != want || hostscope.Normalize(req.URL.Host) != want
 }
 
 // upgrade sends a plaintext request for port 443 inside a tunnel upstream
@@ -258,17 +262,6 @@ func (t *connectTunnel) upgrade(req *http.Request) bool {
 	}
 	req.URL.Scheme = "https"
 	return true
-}
-
-// authorityHostname is the host of a host[:port] authority, compared the way
-// policy compares it: case-insensitive, without a trailing dot, and an IPv6
-// literal without its brackets whether or not a port follows.
-func authorityHostname(authority string) string {
-	host, _, err := net.SplitHostPort(authority)
-	if err != nil {
-		host = strings.Trim(authority, "[]")
-	}
-	return strings.TrimSuffix(strings.ToLower(host), ".")
 }
 
 type requestBodyStream struct {
@@ -316,11 +309,13 @@ func (h *httpProxy) policy() *filter.Filter {
 
 func (h *httpProxy) setupMITM() {
 	tlsConfig := func(host string, _ *goproxy.ProxyCtx) (*tls.Config, error) {
-		// The leaf names the host the way policy does: a client asking for a
-		// fully qualified name (CONNECT host.:443) gets a leaf for host, since
-		// a dNSName SAN never carries the trailing dot (RFC 5280) and a strict
-		// verifier refuses one that does.
-		cert, err := h.certs.SignHost(authorityHostname(host))
+		// The leaf names the host the client asked for (hostscope.Host),
+		// which it verifies the leaf against: a fully qualified name
+		// (CONNECT host.:443) gets a leaf for host, since a dNSName SAN never
+		// carries the trailing dot (RFC 5280) and a strict verifier refuses
+		// one that does, but an address is not read as policy reads it, since
+		// a NAT64 address is not equal to the IPv4 address it embeds (#2021).
+		cert, err := h.certs.SignHost(hostscope.Host(host))
 		if err != nil {
 			return nil, err
 		}
@@ -338,7 +333,7 @@ func (h *httpProxy) setupMITM() {
 // denies, over CONNECT or plain HTTP alike, saying why as the audit does.
 func deniedHostResponse(req *http.Request, authority string) *http.Response {
 	return goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusForbidden,
-		"blocked by proxy: host denied: "+authorityHostname(authority)+" is not allowed by this sandbox's egress policy\n")
+		"blocked by proxy: host denied: "+hostscope.Normalize(authority)+" is not allowed by this sandbox's egress policy\n")
 }
 
 func (h *httpProxy) setupHandlers() {
@@ -430,7 +425,7 @@ func (h *httpProxy) setupHandlers() {
 			return req, resp
 		}
 
-		dropHopByHopHeaders(req.Header)
+		meta.upgradeOffers = dropHopByHopHeaders(req)
 
 		if tunnel != nil {
 			// A request with no Host (HTTP/1.0) is for the tunnel's host; say
@@ -580,7 +575,7 @@ func (h *httpProxy) setupHandlers() {
 			if applied.withholds(meta.swappedHeaders) {
 				meta.credentialWithheld = true
 				meta.reportSentinels = nil
-				meta.declaredSentinels = nil
+				meta.refusing = nil
 			}
 		}
 		h.bufferRetryBody(req, meta)
@@ -618,49 +613,60 @@ func (h *httpProxy) setupHandlers() {
 			h.reports.accepted(meta.client.ID, ctx.Req.Host, meta.reportSentinels, meta.generations)
 		}
 
-		if upgradedProtocol, isUpgrade := getUpgradeProtocol(ctx.Req, resp); isUpgrade {
-			resp.Header.Set("Connection", "Upgrade")
-			resp.Header.Set("Upgrade", upgradedProtocol)
-			meta.span.SetAttributes(
-				attribute.Bool("proxy.http.upgrade", true),
-				attribute.String("proxy.http.upgrade_type", upgradedProtocol),
-				attribute.Int("http.response.status_code", resp.StatusCode),
-			)
+		if resp.StatusCode == http.StatusSwitchingProtocols {
+			selected, err := selectedUpgradeProtocol(meta.upgradeOffers, resp)
+			if err != nil {
+				return h.refuseUpgrade(ctx.Req, resp, meta, err.Error())
+			}
+			body, ok := resp.Body.(io.ReadWriteCloser)
+			if !ok {
+				return h.refuseUpgrade(ctx.Req, resp, meta, "upstream upgrade did not provide a bidirectional stream")
+			}
+			upgradedProtocol := strings.ToLower(selected)
+			auditProtocol := strings.ToLower(meta.rawSet.Redact(selected))
+			auditProtocol = meta.rawSet.Redact(auditProtocol)
+			captureProtocol := auditProtocol
+			if upgradedProtocol == "websocket" {
+				captureProtocol = upgradedProtocol
+			}
 			if meta.inspect != nil {
-				if reason := inspectableUpgrade(upgradedProtocol, resp); reason != "" {
+				if reason := inspectableUpgrade(ctx.Req, upgradedProtocol, resp); reason != "" {
 					return h.refuseUpgrade(ctx.Req, resp, meta, reason)
 				}
 			}
-			if body, ok := resp.Body.(io.ReadWriteCloser); ok {
-				streamRecord, stream, err := h.audit.BeginUpgradeStream(meta.client.ID, upgradedProtocol, strings.Join(resp.Header.Values("Sec-WebSocket-Extensions"), ","))
-				if err != nil {
-					meta.cacheError = err.Error()
-					recordSpanError(meta.span, err)
-				}
-				// The handshake's swapped values are kept out of the capture
-				// before the connection carries anything: the origin may
-				// repeat them in what it sends.
-				stream.Redact(meta.echoes)
-				upgraded := &upgradedResponseStream{
-					source:       body,
-					req:          ctx.Req,
-					meta:         meta,
-					audit:        h.audit,
-					stream:       stream,
-					streamRecord: streamRecord,
-					status:       resp.StatusCode,
-					headers:      resp.Header.Clone(),
-					upgradeType:  upgradedProtocol,
-					recording:    h.recording.add(),
-				}
-				if meta.inspect != nil {
-					upgraded.inspect = newMessageInspector(h, upgraded, meta.client, *meta.inspect)
-				}
-				resp.Body = upgraded
-			} else {
-				h.audit.RecordHTTP(h.auditEvent(ctx.Req, resp, meta, time.Since(meta.start), false))
-				meta.span.End()
+			removeHopByHopHeaders(resp.Header)
+			resp.Header.Set("Connection", "Upgrade")
+			resp.Header.Set("Upgrade", selected)
+			meta.span.SetAttributes(
+				attribute.Bool("proxy.http.upgrade", true),
+				attribute.String("proxy.http.upgrade_type", auditProtocol),
+				attribute.Int("http.response.status_code", resp.StatusCode),
+			)
+			streamRecord, stream, err := h.audit.BeginUpgradeStream(meta.client.ID, captureProtocol, strings.Join(resp.Header.Values("Sec-WebSocket-Extensions"), ","))
+			if err != nil {
+				meta.cacheError = err.Error()
+				recordSpanError(meta.span, err)
 			}
+			// The handshake's swapped values are kept out of the capture
+			// before the connection carries anything: the origin may
+			// repeat them in what it sends.
+			stream.Redact(meta.echoes)
+			upgraded := &upgradedResponseStream{
+				source:       body,
+				req:          ctx.Req,
+				meta:         meta,
+				audit:        h.audit,
+				stream:       stream,
+				streamRecord: streamRecord,
+				status:       resp.StatusCode,
+				headers:      audit.RedactHeaderValues(resp.Header, meta.echoes),
+				upgradeType:  auditProtocol,
+				recording:    h.recording.add(),
+			}
+			if meta.inspect != nil {
+				upgraded.inspect = newMessageInspector(h, upgraded, meta.client, *meta.inspect)
+			}
+			resp.Body = upgraded
 			return resp
 		}
 
@@ -833,7 +839,7 @@ func (h *httpProxy) swapSecrets(req *http.Request, meta *requestMeta, client cli
 	meta.swappedSecretIDs = result.SecretIDs
 	meta.swappedSentinels = result.Sentinels
 	meta.reportSentinels = result.Reportable
-	meta.declaredSentinels = result.Declared
+	meta.refusing = result.Refusing
 	meta.generations = result.Generations
 	meta.echoes = result.Echoes
 	// A query swap rewrote the URL, and a body swap the body, so the retry
@@ -1238,26 +1244,26 @@ func (b joinedBody) Close() error { return b.closer.Close() }
 // refused too" tells them apart. A retry that *works* reports nothing — that is
 // the blip ADR 0059 is about, and it is handled by having handled it.
 //
-// A 403 is retried the same way on a request a harness declared answers for
-// its login (its rejection scope, requestMeta.declaredSentinels): a harness
-// that reads it as a dead login is as stranded by it as by a 401, and a value
-// replaced behind the sentinel is as likely the cause (#1022). It is never
-// reported: elsewhere a 403 is what the credential may not do, and a report
-// spends a renewal of a credential nothing showed was dead.
+// A status a harness declared refuses its login on this request (its rejection
+// scope's statuses, requestMeta.refusing) is retried and reported exactly as a
+// 401 is, for the sentinels whose rule declared it (ADR 26-12-01-379 §2):
+// Anthropic refuses a revoked OAuth token on /v1/messages with a 403, which
+// Claude Code reads as a dead login. A status nobody declared — a 403 is
+// elsewhere what the credential may not do — is passed through untouched,
+// since a report spends a renewal of a credential nothing showed was dead.
 func (h *httpProxy) retryRejectedSwap(resp *http.Response, ctx *goproxy.ProxyCtx, meta *requestMeta) *http.Response {
 	if meta.retried {
 		return nil
 	}
-	// report is whether the refusal is evidence about the credential: only a
-	// 401 is.
-	report := resp.StatusCode == http.StatusUnauthorized
-	if !report && (resp.StatusCode != http.StatusForbidden || len(meta.declaredSentinels) == 0) {
+	// refused is the sentinels the first attempt's status is evidence
+	// against. Every 401 on a swapped request is retried, reportable or not;
+	// another status only where a harness declared it.
+	refused := meta.refusedBy(resp.StatusCode)
+	if resp.StatusCode != http.StatusUnauthorized && len(refused) == 0 {
 		return nil
 	}
 	rejected := func(host string, outcome secrets.Outcome) {
-		if report {
-			h.reports.rejected(meta.client.ID, host, meta.reportSentinels, meta.generations, outcome)
-		}
+		h.reports.rejected(meta.client.ID, host, refused, meta.generations, outcome)
 	}
 	if len(meta.swappedHeaders) == 0 || len(meta.swappedSentinels) == 0 || meta.credentialWithheld {
 		// Not a request this proxy put a credential into, or one whose
@@ -1400,9 +1406,10 @@ func (h *httpProxy) retryRejectedSwap(resp *http.Response, ctx *goproxy.ProxyCtx
 	meta.echoes = append(meta.echoes, sent.Echoes...)
 	// A second credential refused is the fact that needs a person. A retry that
 	// worked says the opposite, and clears anything reported before it.
-	switch {
-	case retryResp.StatusCode == http.StatusUnauthorized:
-		report = true
+	// The retry's status is judged on its own: a 403 after a 401, or a 401
+	// after a 403, is the second refusal either way.
+	switch refused = meta.refusedBy(retryResp.StatusCode); {
+	case len(refused) > 0:
 		rejected(req.Host, secrets.OutcomeRejectedAfterRetry)
 	case succeeded(retryResp.StatusCode):
 		h.reports.accepted(meta.client.ID, req.Host, meta.reportSentinels, meta.generations)
@@ -1410,6 +1417,22 @@ func (h *httpProxy) retryRejectedSwap(resp *http.Response, ctx *goproxy.ProxyCtx
 	ctx.Req = retryReq
 	meta.start = time.Now()
 	return retryResp
+}
+
+// refusedBy is the sentinels this request answers for that status says the
+// upstream refused: every one for a 401, and for another status those whose
+// harness declared it here (ADR 26-12-01-379 §2).
+func (m *requestMeta) refusedBy(status int) []string {
+	if status == http.StatusUnauthorized {
+		return m.reportSentinels
+	}
+	var out []string
+	for _, sentinel := range m.reportSentinels {
+		if slices.Contains(m.refusing[sentinel], status) {
+			out = append(out, sentinel)
+		}
+	}
+	return out
 }
 
 // coversAll reports whether every one of want is in have.
@@ -1678,32 +1701,32 @@ func (s *upgradedResponseStream) auditEvent(duration time.Duration) audit.HTTPEv
 // inspectableUpgrade is why an upgrade whose messages were to be inspected
 // cannot be: the server switched to another protocol, or negotiated an
 // extension the proxy did not offer it. Empty when it can.
-func inspectableUpgrade(protocol string, resp *http.Response) string {
+func inspectableUpgrade(req *http.Request, protocol string, resp *http.Response) string {
 	switch {
-	case protocol != "websocket":
-		return "the server switched to " + strconv.Quote(protocol) + ", not the WebSocket protocol the request's credentials are inspected for"
+	case protocol != "websocket" || !websocketUpgrade(req):
+		return "the selected protocol cannot be inspected for this request's credential routes"
 	case strings.TrimSpace(strings.Join(resp.Header.Values("Sec-WebSocket-Extensions"), "")) != "":
 		return "the server negotiated a WebSocket extension the proxy did not offer it, on a connection whose messages are inspected for credentials"
 	}
 	return ""
 }
 
-// refuseUpgrade answers a handshake whose connection cannot be inspected with
-// a 502, never relaying its 101, and records it once as blocked.
+// refuseUpgrade closes the upstream switch and records the blocked 502.
 func (h *httpProxy) refuseUpgrade(req *http.Request, resp *http.Response, meta *requestMeta, reason string) *http.Response {
 	if resp.Body != nil {
 		_ = resp.Body.Close()
 	}
 	status := http.StatusBadGateway
 	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", status))
-	h.recordRefusal(req, meta, meta.client, refusalRecord{
-		url:    meta.url(req),
-		header: req.Header,
-		reason: "route: " + reason,
-		status: status,
-	})
+	refused := goproxy.NewResponse(req, goproxy.ContentTypeText, status, "blocked by proxy: "+reason+"\n")
+	event := h.auditEvent(req, refused, meta, time.Since(meta.start), false)
+	// goproxy may change the response framing after the audit is queued.
+	event.ResponseHeaders = event.ResponseHeaders.Clone()
+	event.Blocked = true
+	event.BlockedReason = "route: " + reason
+	h.audit.RecordHTTP(event)
 	meta.span.End()
-	return goproxy.NewResponse(req, goproxy.ContentTypeText, status, "blocked by proxy: "+reason+"\n")
+	return refused
 }
 
 func (s *responseStream) Read(p []byte) (int, error) {
@@ -1935,25 +1958,6 @@ func (m *requestMeta) closeRequestBodySpool() {
 	})
 }
 
-func getUpgradeProtocol(req *http.Request, resp *http.Response) (string, bool) {
-	if req == nil || resp == nil || resp.StatusCode != http.StatusSwitchingProtocols {
-		return "", false
-	}
-	if !headerContainsToken(req.Header, "Connection", "Upgrade") {
-		return "", false
-	}
-	requestUpgrade := strings.TrimSpace(req.Header.Get("Upgrade"))
-	responseUpgrade := strings.TrimSpace(resp.Header.Get("Upgrade"))
-	upgrade := responseUpgrade
-	if upgrade == "" {
-		upgrade = requestUpgrade
-	}
-	if upgrade == "" {
-		return "", false
-	}
-	return strings.ToLower(upgrade), true
-}
-
 // hopByHopHeaders are the request headers that describe the sandbox's
 // connection to this proxy rather than the request (RFC 9110 §7.6.1): the
 // list net/http/httputil.ReverseProxy drops.
@@ -1969,24 +1973,23 @@ var hopByHopHeaders = []string{
 	"Upgrade",
 }
 
-// dropHopByHopHeaders removes the hop-by-hop headers from a request before
-// anything judges or forwards it, along with every header its Connection
-// names. Forwarded, they are wrong on any upstream, and over HTTP/2 a strict
-// one ends the connection: there TE may only be "trailers" (RFC 9113 §8.2.2),
-// and libwww-perl sends "TE: deflate,gzip;q=0.3" on every request.
-//
-// Two survive: "TE: trailers" when the client asked for trailers, which gRPC
-// needs, and a WebSocket handshake's "Connection: Upgrade" with its Upgrade,
-// which the upgraded-stream path needs. That is the one upgrade goproxy
-// forwards — it deletes Connection from any other — so another upgrade loses
-// both, rather than going out with a bare Upgrade that an HTTP/2 upstream
-// refuses as TE is refused.
-func dropHopByHopHeaders(header http.Header) {
-	upgrade := ""
-	if headerContainsToken(header, "Connection", "Upgrade") && headerContainsToken(header, "Upgrade", "websocket") {
-		upgrade = header.Get("Upgrade")
+// dropHopByHopHeaders keeps only TE trailers and a valid application upgrade.
+func dropHopByHopHeaders(req *http.Request) []string {
+	protocols := requestedUpgradeProtocols(req)
+	trailers := headerContainsToken(req.Header, "Te", "trailers")
+	removeHopByHopHeaders(req.Header)
+	if trailers {
+		req.Header.Set("Te", "trailers")
 	}
-	trailers := headerContainsToken(header, "Te", "trailers")
+	if len(protocols) != 0 {
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", strings.Join(protocols, ", "))
+	}
+	return protocols
+}
+
+// removeHopByHopHeaders also removes fields nominated by Connection.
+func removeHopByHopHeaders(header http.Header) {
 	for _, value := range header.Values("Connection") {
 		for _, name := range strings.Split(value, ",") {
 			if name = strings.TrimSpace(name); name != "" {
@@ -1996,13 +1999,6 @@ func dropHopByHopHeaders(header http.Header) {
 	}
 	for _, name := range hopByHopHeaders {
 		header.Del(name)
-	}
-	if trailers {
-		header.Set("Te", "trailers")
-	}
-	if upgrade != "" {
-		header.Set("Connection", "Upgrade")
-		header.Set("Upgrade", upgrade)
 	}
 }
 

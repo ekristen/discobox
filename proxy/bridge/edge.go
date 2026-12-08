@@ -16,6 +16,16 @@ import (
 // runtime-config intake writes from the document's proxy.edge.
 const EdgeFile = "edge.json"
 
+// EdgeRefusedHeader marks the bridge's 502 to a proxy request it could not
+// carry because the pool's edge refused the tunnel's credential; its value is
+// the edge's status (ADR 26-12-01-339 §1). A client can then tell a refused
+// credential, which no retry of its own mends, from a pool briefly down.
+const EdgeRefusedHeader = "X-Discobox-Pool-Edge-Refused"
+
+// errEdgeRefused is returned only by the request that sent the edge
+// credential. A 401 received without it cannot trigger credential recovery.
+var errEdgeRefused = errors.New("the pool's edge refused the tunnel credential (401 Unauthorized)")
+
 // Edge is how a sandbox reaches its pool's edge, as the intake writes it from
 // a runtime-config document (sandboxconfig.RuntimeEdge) and every tunnel
 // reads it, afresh at each tunnel it opens: the address to dial in place of
@@ -120,6 +130,12 @@ func (c edgeCredential) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		req = req.Clone(req.Context())
 		req.Header.Set(edge.Header, edge.Token)
+		resp, err := c.next.RoundTrip(req)
+		if err == nil && resp.StatusCode == http.StatusUnauthorized {
+			_ = resp.Body.Close()
+			return nil, errEdgeRefused
+		}
+		return resp, err
 	}
 	return c.next.RoundTrip(req)
 }

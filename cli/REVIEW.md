@@ -42,7 +42,14 @@
   recorded failure is that text as well: `runtime.errorMessage` carries the
   provisioning's stderr, and `agentStatus.provision.error` is the agent's own
   words, so `sandboxFailureReason` escapes them for every caller that prints
-  it (#1198).
+  it (#1198). `sandboxMessage`, every table's ERROR column and the console's
+  row message, escapes what it returns for the same reason: a purge's
+  `runtime.deleteError` names a file in the box's own tree.
+  A Git remote's server is outside text as well: a fetch or push
+  this client runs against a source's remote carries the server's `remote:`
+  lines in its stderr, and a box may have chosen that remote, so `discobox
+  push`'s report escapes every line it writes (`printPushSource`) and its
+  JSON (#1730).
 - **A line built from several box values is escaped as it is written.**
   Escaping each field of a struct misses the error later built from another
   one: `discobox proxy` escaped a port's service name and ID, while a failed
@@ -72,6 +79,13 @@
   `writeJSON` while the new table escaped every cell. Grep for every writer
   of the resource and send each through `terminalSafe` or
   `writeTerminalSafeJSON`.
+- **A field added to a wire contract reopens every CLI report that embeds
+  it.** Server text added to `health.Status` (a pool's error) reaches the
+  diagnosis steps and `admin server status`; its table escaped the new
+  detail while `-o json` still went through plain `writeJSON`. Follow the
+  field to every report that carries it, and write each report's JSON
+  through `writeTerminalSafeJSON`. This is the third time one form was
+  escaped while the other reached the screen.
 - **A writer of a resource includes what is derived from it.** A short ID
   resolved against a listing is the listed ID, so the line that confirms it
   (`terminal rm`'s "deleted terminal"), an ambiguous-match error listing the
@@ -111,6 +125,12 @@
   (`--body ID`), so a command quoted that way makes a boolean flag look as if
   it took one: `--policy-as-asked discobox secret request get`. Quote a
   command in usage text with plain quotes.
+- **A group that ignores a global flag hides it from its own help.** Help
+  and the reference list inherited flags under every command, so a scoping
+  flag offered where it scopes nothing reads as a promise (`admin project
+  rm --project X` deletes the argument's project, not X). Name it in the
+  group's `ignoresGlobalFlagsAnnotation`, as `admin project` does for
+  `--project`; never shadow it with a flag of the same name.
 - **A typed value is a `pflag.Value`, parsed as it is set.** A length of time
   is `lifetime.Flag`, a size `byteSizeFlag`: a `StringVar` parsed in `RunE`
   is the pattern they replaced, five ways for five flags. Its `String` is
@@ -176,6 +196,12 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   through `splitTargetCommand`; one that parses no flags (`tools ssh`) has
   to say what a leading `-` means itself, since nothing stops it reaching
   DISCOBOX.
+- **`pull` is the one exception to `[DISCOBOX] [--] [ARG...]`** (ADR
+  26-12-02-789): it reads git pull's own shape, options anywhere and DISCOBOX
+  where git takes the repository, so its `--` means "what follows are
+  positionals", not "what follows is the command's". A new value-taking git
+  pull option belongs in `gitPullLongWithValue`, or the word after it is taken
+  for the discobox.
 - **`-q` prints what the group's other verbs take back,** not necessarily an
   ID: a remote's name, a harness secret's env name, a skills entry the way
   `skills rm` takes it.
@@ -215,12 +241,13 @@ enforces the ones a tree walk can see. These are the ones it cannot:
     message.
 
 - **A check the CLI makes ahead of a server refusal tests the field the
-  server tests.** `discobox push` and the automatic push refuse an archived
-  discobox before they open the git route because the server refuses an
-  action on its desired state; both ask `sandboxArchived`. Testing the display
-  state instead refused a discobox whose unarchive was recorded but not yet
-  carried out, and let through a failed archive the server then refused with
-  less to say (#1670). A second copy of the same check is how it drifted:
+  server tests.** `discobox push`, the automatic push and `discobox attach`
+  refuse an archived discobox before they open the git route or the window,
+  because the server refuses an action on its desired state; all three ask
+  `sandboxArchived`. Testing the display state instead refused a discobox
+  whose unarchive was recorded but not yet carried out, and let through a
+  failed archive the server then refused with less to say, or with the window
+  open (#1670, #1506). A second copy of the same check is how it drifted:
   `push` was fixed while `pushableNow` kept the old one.
 
 - **A state the CLI writes for a person goes through `stateWord`.** The API
@@ -301,6 +328,27 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   endpoints is a 404 at best.
 
 ## Handing the sandbox's paths to host tools
+
+- **A host program that reaches a box over its ssh session for something
+  other than an interactive shell escapes what the box prints.** `runSSHClient`
+  hands the terminal to the far side, which is the point of `tools ssh` and
+  wrong anywhere else: git, scp or rsync over that session copy the box's
+  stderr through byte for byte, so `pull`'s box-facing steps write through
+  `terminalSafeWriter`. A local command over what was fetched counts too:
+  git pull prints merged paths, and quotes checked-out attribute values and
+  commit subjects, raw, so `pull` checks what the fetch brings
+  (`checkPulledText`) before merging, and checks a branch name the box reports
+  as it checks a typed one. Refuse only what a terminal acts on
+  (`terminalControl`), and only what the box brings: a check over the whole
+  tree, or by `terminalSafe`'s display rule, blocks real repositories for
+  good. Why: a box can set the clipboard (OSC 52)
+  or rewrite the lines saying what came in.
+- **The box's `GIT_SSH_COMMAND` is set on the box-facing git process alone.**
+  On a `git pull` it would reach every ssh connection git makes, submodule
+  and LFS fetches included, through the box's proxy with the box's key; and
+  that environment carries the token the ProxyCommand needs, which the user's
+  hooks must not see. So `pull` fetches with it (no hooks), then merges with
+  `git pull .` in the user's own environment.
 
 - **A folder from the server's record is checked before a host tool gets it**
   (`sandboxSSHFolder`): absolute in the sandbox, not a Windows share, no
@@ -448,8 +496,9 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   its own copy of the rule, let an ordinary push or a start through to one.
 
 - **Escape decoded API errors before printing them.** Preparation failures can
-  carry feature logs from the sandbox. `responseError` escapes generated error
-  messages at the CLI boundary; a JSON escape becomes an active terminal control
+  carry feature logs from the sandbox. `sandboxcreate.ResponseError` keeps the
+  server's problem as a `ProblemError`, whose `Error` escapes its text
+  (`displaySafe`) at the CLI boundary; a JSON escape becomes an active terminal control
   after decoding unless the decoded string is escaped again.
 
 ## A response that gains a body
@@ -482,8 +531,17 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   curl succeeding with only 22 MiB of a 32 MiB file. Archive transfers already
   require their final checksum manifest; raw files need their extent checked.
 
-- One-off pool console commands require an explicit exit status. Interactive
-  attach EOF means detach, so its default success cannot prove command completion.
+- Every one-off stream requires an explicit exit status (`RequireExit`): a pool
+  console command and a non-TTY exec alike. Interactive attach EOF means
+  detach, so its default success cannot prove command completion, and a
+  one-off stream without it exits 0 with truncated output when its stream is
+  cut (#1831). Reading the exec's record afterwards is no substitute: a
+  record that is not `exited` is not a success (`sandboxExecOutcome`).
+- **An error built from an exec's record is escaped whole.** Its status,
+  error and ID are the box's words, and a box can end a stream to make the CLI
+  print them; run the composed line through `terminalSafe`, and put a box-chosen
+  ID in a suggested command line only when a shell reads it as written (#1831,
+  `execAttachError` before it).
 
 - **A change to how a terminal attach ends reaches every caller of it.**
   `attachSandboxTerminal` and `copyTerminalInput` serve `attach`, `run`,
@@ -509,10 +567,28 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   `starting`/`repairing` box is still in that state rather than pass on a
   refusal that tells to start it (`captureRefused`, #1711). Advice in a
   refusal follows the box's state on the server too (`underwayState`): fix
-  wrong advice where it is written, not in one client. The agent's 409 also means a terminal that
-  has ended, and neither the message nor the terminal listing tells them
-  apart: a restarted box lists its last run's primary, ended, until the new
-  one is up. Retry it bounded instead of guessing it final. The pool's 404 is
+  wrong advice where it is written, not in one client. A wait on a terminal whose program exited in this boot
+  answers exit. The agent's 409 can mean a primary lost with an earlier
+  boot or a primary that has yet to start. A restarted box lists its last
+  run's primary, lost, until the new one is up. Retry the 409 within the
+  grace period. The pool's 404 is
   plain text, which the transport returns as an error (`plainStatusError`),
   not a response: tests serve it that way, and serve the 409 after
   `running` rather than accepting the call the moment the box reads running.
+- **`wait` rides out a pool it cannot reach, and only that.** It retries,
+  1 s backing off to 5 s within `--for`, on a hop that never reached the
+  pool (`poolNotReached`: a plain-text 502/503/504, the server's JSON 502
+  "the discobox's pool could not be reached", or its 409 "sandbox pool is
+  not reachable", which comes while the pool still reads ready), and on a 409/502/503/504 while
+  the box reads running on a pool that is not ready (`awaitTerminalBox`'s
+  `poolDown`). Never retry the agent's own JSON 502/503 from a ready pool:
+  it answered, and its answer is the result (ADR 26-12-02-200 §6). A box
+  that reads stopped is refused at once, whatever its pool reads: a pool
+  reads `registering` for every agent replacement, not only a restart that
+  stopped boxes, and a restart is recorded before its new agent can report
+  a box stopped.
+- **Text a box wrote is never where a program reads its options.** Passing
+  it as an argument rather than splicing it into a script is not enough: a
+  box's title starting with `-` is an option to `osascript` (`-e` runs it as
+  a statement, on the user's machine). Put it after `--`, or behind a fixed
+  first argument (`desknotify`'s `osascriptArgs`).

@@ -30,6 +30,7 @@ import (
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/service"
 	services "github.com/discobox-ai/discobox/server/internal/services"
+	"github.com/discobox-ai/discobox/server/internal/sshd"
 	"github.com/discobox-ai/discobox/server/internal/store"
 	"github.com/discobox-ai/discobox/server/internal/transport/carrierhub"
 	"github.com/discobox-ai/discobox/server/providers/dockerworker"
@@ -58,11 +59,10 @@ type AppOptions struct {
 	// server does not listen on iroh.
 	IrohAdmission auth.IrohAdmission
 
-	// SSHIngress is what GET /ssh serves: the endpoint SSH clients should dial
-	// and the host key to pin. It is resolved by the caller because the
-	// advertised address is configuration and the host key is loaded from the
-	// data directory, neither of which this constructor owns.
-	SSHIngress services.SSHIngress
+	// DataDir is the server's data directory: where sshd reads
+	// authorized_keys, and where a release before ADR 26-12-01-961 kept the
+	// SSH host key, which the first start imports into the database.
+	DataDir string
 
 	// ServerPeer is what GET /server/peer serves: this server's own peer ID, which
 	// every server has (ADR 0117). Resolved by the caller because the identity
@@ -128,6 +128,16 @@ type AppOptions struct {
 	// package default is the production answer. See config.Config.
 	ArchiveRetention time.Duration
 
+	// InstallDefaultProvider installs this host's default sandbox provider and
+	// a default pool on it, once, on the first start that has it set. Off,
+	// InitializeDefaults installs neither and writes no installed marker. See
+	// config.Config.
+	InstallDefaultProvider bool
+
+	// DefaultPoolProfiling makes the default pool, when it is first seeded,
+	// with profiling on. See config.Config.
+	DefaultPoolProfiling bool
+
 	// ConfiguredGateways is the server configuration file's gateways
 	// (ADR 26-10-17-271).
 	ConfiguredGateways gateways.Configured
@@ -150,6 +160,7 @@ func DefaultAppOptions() AppOptions {
 		DispatcherPollInterval:              cfg.DispatcherPollInterval,
 		SandboxReconcileJobConcurrency:      cfg.SandboxReconcileJobConcurrency,
 		SandboxPowerReconcileJobConcurrency: cfg.SandboxPowerReconcileJobConcurrency,
+		InstallDefaultProvider:              cfg.InstallDefaultProvider,
 	}
 }
 
@@ -168,6 +179,7 @@ func NewRouter(svc services.Services) (*chi.Mux, error) {
 	registerPoolConsoleRoutes(router, svc.Pools)
 	registerPoolLogsRoutes(router, svc.Pools)
 	registerPoolHTTPAuditRoutes(router, svc.Pools)
+	registerPoolPprofRoutes(router, svc.Pools)
 	registerPoolGuestImageRoutes(router, svc.Pools)
 	generated, err := handlers.NewServer(svc)
 	if err != nil {
@@ -190,11 +202,17 @@ func NewRouter(svc services.Services) (*chi.Mux, error) {
 // provider. It is separate from the router because a provider owns resources
 // outside this process -- a wslc pool VM, for one -- that outlive the HTTP
 // server unless something closes them.
-func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*chi.Mux, services.Services, *store.Store, func(context.Context) error, error) {
+//
+// currentReadDB sees every committed write without queuing on SQLite's one
+// write connection (database.DB.CurrentRead); readDB may be a replica that lags.
+func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts AppOptions) (*chi.Mux, services.Services, *store.Store, func(context.Context) error, error) {
 	// Before anything touches the database: an empty directory would put the
 	// blob store in the process's working directory.
 	if opts.AssetDir == "" {
 		return nil, services.Services{}, nil, nil, errors.New("asset directory is required")
+	}
+	if opts.DataDir == "" {
+		return nil, services.Services{}, nil, nil, errors.New("data directory is required")
 	}
 	if opts.UserID == "" {
 		opts.UserID = service.DefaultUserID
@@ -207,9 +225,25 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 		return nil, services.Services{}, nil, nil, fmt.Errorf("prepare encryption: %w", err)
 	}
 	logEncryption(opts.Keyring, report)
-	poolAgentAuth := poolagentauth.NewManager(appStore, opts.Keyring)
+	// On currentReadDB: whether the issuer key exists decides whether this
+	// server makes one, and a replica behind would have it skip the key
+	// another server made, or fail the create it lost instead of using the
+	// winner's key. Not the write handle: every token mint reads the key.
+	poolAgentAuth := poolagentauth.NewManager(store.New(writeDB, currentReadDB), opts.Keyring)
 	if err := poolAgentAuth.Reseal(ctx); err != nil {
 		return nil, services.Services{}, nil, nil, fmt.Errorf("prepare encryption: %w", err)
+	}
+	// Beside the issuer key, and like it after PrepareEncryption: the host key
+	// is a sealed server_state row (ADR 26-12-01-961), re-sealed here if it is
+	// stored unsealed and a provider is now configured. Loaded before the
+	// router is built, because GET /ssh is an ordinary generated handler
+	// reading services.Services. Read through the write handle, which sees
+	// every committed write even where readDB is a Postgres replica that may
+	// lag: a server that loses the race to create the row has to read the
+	// winner's. It is one read, at startup, before any service runs.
+	sshHostKey, err := sshd.LoadOrCreateHostKey(ctx, store.New(writeDB, writeDB), opts.Keyring, opts.DataDir)
+	if err != nil {
+		return nil, services.Services{}, nil, nil, fmt.Errorf("load SSH host key: %w", err)
 	}
 	reconcileEngine, err := reconcile.New(writeDB, reconcile.Options{
 		// This deployment is single-process; the engine also supports
@@ -249,6 +283,7 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 		ControlPlaneStreams:                 controlPlaneStreams,
 		ListenEndpoints:                     opts.ListenEndpoints,
 		ArchiveRetention:                    opts.ArchiveRetention,
+		DefaultPoolProfiling:                opts.DefaultPoolProfiling,
 		ServerPeerID:                        addressPeerID,
 		ConfiguredGateways:                  opts.ConfiguredGateways,
 		ProviderEndpoints:                   opts.ProviderEndpoints,
@@ -258,14 +293,18 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 		AssetDir:                            opts.AssetDir,
 	})
 	appServices.SetWorkerAgentAuthManager(poolAgentAuth)
-	if _, err := appServices.InitializeDefaults(ctx, opts.UserID); err != nil {
+	var defaultsOptions []service.InitializeDefaultsOption
+	if !opts.InstallDefaultProvider {
+		defaultsOptions = append(defaultsOptions, service.WithoutDefaultProviderInstallation())
+	}
+	if _, err := appServices.InitializeDefaults(ctx, opts.UserID, defaultsOptions...); err != nil {
 		return nil, services.Services{}, nil, nil, err
 	}
 	if err := appServices.Start(ctx); err != nil {
 		return nil, services.Services{}, nil, nil, err
 	}
 	svc := services.Services{
-		SSH:            opts.SSHIngress,
+		SSH:            sshIngress(sshHostKey),
 		ServerPeer:     opts.ServerPeer,
 		ServerInfo:     opts.ServerInfo,
 		IrohListener:   opts.IrohListener,
@@ -323,6 +362,7 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 	registerPoolConsoleRoutes(router, appServices)
 	registerPoolLogsRoutes(router, appServices)
 	registerPoolHTTPAuditRoutes(router, appServices)
+	registerPoolPprofRoutes(router, appServices)
 	registerPoolGuestImageRoutes(router, appServices)
 	generated, err := handlers.NewServer(svc)
 	if err != nil {
@@ -333,6 +373,14 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 	// close an oversized request's connection, and the progress middleware's
 	// writer would hide that from it.
 	router.Mount("/", boundInventoryReports(requestprogress.Middleware(generated)))
+	// SSH's only front door, on the same router so SSH is reachable wherever
+	// the API is, which is what both `discobox tools ssh` and a written
+	// ssh_config rely on (ADR 0057).
+	sshServer, err := newSSHServer(opts.DataDir, sshHostKey, svc, appStore)
+	if err != nil {
+		return nil, services.Services{}, nil, nil, err
+	}
+	sshd.RegisterConnectRoute(router, sshServer)
 	return router, svc, appStore, appServices.Stop, nil
 }
 

@@ -40,6 +40,8 @@ const (
 	ScopeInventoryRead = "inventory:read"
 	// ScopeTCPConnect gates the direct-tcpip tunnel endpoint (ADR 0024 §3).
 	ScopeTCPConnect = "tcp:connect"
+	// ScopeUnixConnect gates SSH stream-local forwarding.
+	ScopeUnixConnect = "unix:connect"
 	// ScopeUDPConnect gates the UDP tunnel endpoint, its datagram twin
 	// (ADR 0109 §4).
 	ScopeUDPConnect = "udp:connect"
@@ -52,9 +54,10 @@ const (
 	// ScopeAutostopConfirm gates the confirmation a pool asks for under its
 	// power lock before it powers the sandbox down (ADR 26-10-16-337 §5), and
 	// the pool's word that it has thawed the sandbox (autostop/resumed, ADR
-	// 26-10-16-420 §4). It is the pool's alone, like the intake: a confirmed
-	// sleep consumes the sandbox's requests and a resume moves its wakes, and
-	// only the party that holds its power may ask.
+	// 26-10-16-420 §4) or booted it for a wake (autostop/woken, ADR
+	// 26-12-05-903 §3). It is the pool's alone, like the intake: a confirmed
+	// sleep consumes the sandbox's requests and a resume or a wake moves its
+	// wakes, and only the party that holds its power may ask.
 	ScopeAutostopConfirm = sandboxconfig.AutostopConfirmScope
 	// ScopeCacheClear gates emptying the sandbox's caches in place, which a
 	// machine pool asks of every running sandbox when its caches are cleared
@@ -104,6 +107,10 @@ func (c SignedTokenClaims) HasScope(scope string) bool {
 			}
 		case "tcp:*":
 			if strings.HasPrefix(scope, "tcp:") {
+				return true
+			}
+		case "unix:*":
+			if strings.HasPrefix(scope, "unix:") {
 				return true
 			}
 		case "udp:*":
@@ -287,7 +294,7 @@ func inventoryRoute(path string) bool {
 func autostopPoolRoute(path string) bool {
 	segments := strings.Split(strings.Trim(path, "/"), "/")
 	return len(segments) == 7 && segments[0] == "api" && segments[1] == "projects" && segments[3] == "sandboxes" && segments[5] == "autostop" &&
-		(segments[6] == "confirm" || segments[6] == "resumed")
+		(segments[6] == "confirm" || segments[6] == "resumed" || segments[6] == "woken")
 }
 
 // cacheClearRoute is the cache-clear route, told by its whole route like the
@@ -472,6 +479,9 @@ func requiredRequestScope(r *http.Request) string {
 	// serve must not be the one that needs no token scope at all.
 	if strings.HasSuffix(r.URL.Path, "/runtime-config") {
 		return ScopeRuntimeConfig
+	}
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/unix/attach") {
+		return ScopeUnixConnect
 	}
 	if strings.Contains(r.URL.Path, "/tcp/attach") {
 		if r.Method == http.MethodGet {

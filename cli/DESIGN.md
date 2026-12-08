@@ -12,9 +12,9 @@ transport helpers where OpenAPI does not model the stream.
 | `internal/cmd/discobox-docs` | Offline public CLI reference exporter; see [the import contract](../docs/public-import.md). |
 | `cmd/discobox-clipwatch` | The Windows clipboard helper the Linux CLI carries and runs from WSL (`internal/clipwatch`). Windows only. |
 | `internal/cli` | Cobra command tree, output formatting, local server resolution and auto-start, console API adapter, and the attach transports and policy layered on `pkg/execstream/client`. Staging itself is the root module's `serverstage`. |
-| `internal/sandboxcreate` | UI-independent client-side sandbox request preparation and creation, including prompt options, source resolution, workspace snapshots, environment/secrets, local user identity, and source push delivery. See [`internal/sandboxcreate/DESIGN.md`](internal/sandboxcreate/DESIGN.md). |
+| `internal/sandboxcreate` | UI-independent client-side sandbox request preparation and creation, including prompt options, source resolution, workspace snapshots, environment/secrets, local user identity, and source push delivery; also the one mapping of an API error response to an error (`ResponseError`, keeping the server's problem as a `ProblemError`), which every command uses. See [`internal/sandboxcreate/DESIGN.md`](internal/sandboxcreate/DESIGN.md). |
 | `internal/sandboxgit` | The client's git transport to a sandbox: the worktree and origin repository URLs the control plane proxies, bearer-token auth on those requests, and the client-side ref names that record what has been sent. Shared by create and push; owns Git authentication execution policy and process-tree cancellation for source ref lookup, delivery and lending. |
-| `internal/sandboxpush` | `discobox push`: sending a local source's commits into the origin on its pool that its sandbox fetches from, under a lease (ADR 0058), and resolving locally whether there is anything to send (ADR 26-09-05-008). |
+| `internal/sandboxpush` | `discobox push`: sending a local source's commits into the origin on its pool that its sandbox fetches from, under a lease (ADR 0058), and resolving locally whether there is anything to send (ADR 26-09-05-008). A remote source's refresh is `sandboxcreate.RefreshSource`, beside the create's remote delivery it reuses. |
 | `internal/origin` | Resolves the client host a sandbox is created from, and a directory's project root (its repository root). Host identity itself is shared, in the root module's `internal/hostid`. |
 | `internal/gitunborn` | A repository with no commits: whether HEAD is unborn. Used by create (ADR 0083). |
 | `internal/tui` | The `discobox console` window: Bubble Tea presentation and interaction state, expressed against its own `DataSource` interface. See [`internal/tui/DESIGN.md`](internal/tui/DESIGN.md). |
@@ -32,6 +32,8 @@ transport helpers where OpenAPI does not model the stream.
 | `internal/github` | Reading a GitHub issue or pull request as its page shows it — the issue, its sub-issues, its whole timeline, and for a pull request (an issue to this API, so the same read) its branches, reviewers, review threads and checks (`pull.go`) — commenting on one, closing or reopening it, and merging a pull request (by one of the ways its repository allows, naming the head commit that was read), over the REST API as the person at this machine (`GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth token`; anonymous with none). A re-read of an issue nothing has happened to is one request — its `updated_at`, trusted for ten minutes with a token, since a reaction does not move it — and with no token an issue is read at most every five minutes (`AnonymousRefresh`): GitHub allows 60 anonymous requests an hour. An open pull request's checks are the exception: a check finishing moves no `updated_at`, so with a token they are read again on every re-read that is otherwise answered from the last one, and so is whether it can merge (`mergeable_state`), which moves with the base branch. With no token neither is: the re-read stays one request, and GitHub answers "unknown" to a reader it does not know, so a full read does not wait for that answer either. The checks are also not the pull request — a token that may not read them leaves the page without them, a failed read of them leaves the ones known, and a list that is not whole says so (`ChecksPartial`). A read the person asked for (`full`) is always a full one. It also owns which command is this machine's gh login (`LoginCommand`, `LoggedIn`): the credential dialog offers it for a GitHub request, and a credential stored from it keeps that command as what renews it (`tui_credentials.go`). The console's issue tab is its one reader of GitHub; the data source (`tui_issue.go`) turns its answers into the console's own types, making every string safe to draw on the way, since anyone who can comment on an issue writes them: names, paths, branches and diffs with `terminalSafe`, and what is written to be read (titles, bodies, commit messages) with `pageSafe`, which drops a page's invisible break hints and keeps the joiners an emoji sequence is made with. A pull request's files changed are not read from GitHub at all: they are discobox-review run in the discobox (`PullReview`, in `tui_terminal.go`), between the two commits the tab read. |
 | `internal/hostskill` | The embedded skill for the agent on the user's machine, and the audience marker shared by its installer and sandbox creation. See [Host agent skill](#host-agent-skill). |
 | `internal/clientconfig` | `client.yaml`, this client's own configuration file: its settings, loading, the in-place edit of `run.skills` that `discobox admin skills` makes (ADR 26-10-14-894 §3), and the generated reference and schema (ADR 26-10-09-389). See [Client Configuration](#client-configuration-adr-26-10-09-389). |
+| `internal/attention` | The one rule for when a discobox has started waiting on its person (ADR 26-12-02-939 §1): an approval request ID or a refusal (`RefusalName`) the consumer has never seen on that box (nothing is forgotten while the box exists, so a short read makes nothing new again). Shared by `discobox notify` and the console's bell so the two announce the same things. |
+| `internal/desknotify` | Raising one desktop notification: freedesktop's `Notify` on the session D-Bus (Linux), Notification Center through `osascript` (macOS). Windows has none yet (ADR 26-12-02-939 §3); a caller falls back to the terminal bell. |
 | `internal/keys` | The leader: its default, its `DISCOBOX_LEADER` override, normalization, and the bytes a raw stream matches it as. Owned here because the console's panes and a plain attach must reserve the same key. |
 
 ## UI Dependency Direction
@@ -154,7 +156,9 @@ transport helpers where OpenAPI does not model the stream.
   test decides it for both questions — the source, and copying a directory in
   no repository — so a run either asks both or neither: in the window, or
   inline for `-d` and `--raw` (`askRunSource`, offering what the card offers,
-  via `projectSources`). Piping stdout disables those questions. The
+  via `projectSources`). Piping stdout disables those questions, unless a
+  program drives the run with `--machine`: then both are asked of it as
+  events (`canAsk`), whatever the streams are. The
   [inline harness picker](internal/cli/DESIGN.md#harness-selection-for-inline-runs)
   uses stdin and stderr. Uncommitted work is never a question for `run`:
   `--include-dirty` is off unless given (see "Uncommitted Work at Create").
@@ -169,10 +173,12 @@ transport helpers where OpenAPI does not model the stream.
   window on gets (`canOpenWindow`), and
   what `-d` implies — it prints the discobox on stdout, which a window would be
   sitting on.
-- `discobox attach`'s window is opened on the sandbox record the command
-  fetches rather than on its id, so the attach starts without waiting for a
-  listing to come back. The window follows the server from there
-  (`Model.currentBox`).
+- `discobox attach` fetches the sandbox record before either way in, and
+  refuses a discobox archived by intent there, naming `discobox admin box
+  unarchive`: the server would refuse the attach only once the window was
+  open. The window is opened on that record rather than on the id, so the
+  attach starts without waiting for a listing to come back. The window follows
+  the server from there (`Model.currentBox`).
 - `discobox attach` run inside a discobox, naming that discobox, says it is
   already there before asking the server (`refuseOwnSandbox`): the server's
   refusal of a discobox without API access advises turning that access on,
@@ -513,8 +519,7 @@ skill also checks the sandbox marker before applying its host instructions.
 
 ## Uninstall (`discobox admin uninstall`)
 
-`internal/cli/uninstall.go` removes what Discobox keeps on this machine except
-the discobox command: `<discobox state>` (CLI state, staged servers, images),
+`internal/cli/uninstall.go` removes the files Discobox owns on this machine: `<discobox state>` (CLI state, staged servers, images),
 the server's data, config, cache and state directories (from their defaults and
 the `DISCOBOX_*_DIR` variables), the VM providers' `<XDG data>/discobox`,
 `<XDG config>/discobox` (where `server.yaml`, `client.yaml`, `servers.json` and
@@ -525,6 +530,10 @@ command (`installerLeftovers`: a replaced `discobox.exe.old`, an interrupted
 run's staged copy), and this user's Discobox files in the temporary directory
 (`tempDirLeftovers`).
 
+- **Managed shell installs** add their recorded binaries, command links and
+  PATH blocks to the plan. The [CLI install manager](../internal/cliinstall/DESIGN.md)
+  revalidates the confirmed manifest and edits under the same lock as install.
+  Package-manager and unmanaged commands use the general executable protection.
 - **Plan, then ask, then act.** `planUninstall` changes nothing; what it lists
   is exactly what is removed. The answer is a `y`/`yes` line on stdin, with no
   flag to skip it; no answer is an error.
@@ -539,16 +548,26 @@ run's staged copy), and this user's Discobox files in the temporary directory
   when it is local, are probed, and each one that answers is asked to shut
   down. Not answering is not stopped: a server closes its listeners, then
   drains providers and closes its database, and releases `<data>/server.lock`
-  last. That lock is waited for before anything is deleted, and a lock still
-  held at the deadline ends the uninstall with nothing deleted.
+  last. Uninstall waits for that lock before Docker teardown or file removal.
+  A lock still held at the deadline ends the uninstall before either step.
 - **A server can come back.** An editor's ProxyCommand or an open console can
   autolaunch one mid-run, and nothing prevents that. The endpoints are probed
   again afterwards, and a server that answers fails the command.
-- **Not seen, not deleted:** directories a `server.yaml` or
-  `.discobox-server.env` relocates, provider-configured disk directories, the
-  files `DISCOBOX_CONFIG_FILE` and `DISCOBOX_CLIENT_CONFIG_FILE` name (the
-  user's own, anywhere), and Docker's
-  containers, volumes and images. The help says so.
+- **Docker pools use offline teardown.** Before confirmation the CLI asks
+  the staged server for its pool inventory and lists the Docker pools and
+  their recorded box counts. The CLI probes the binary's capability through
+  its version command so that older binaries never interpret the probe as a
+  request to start. After shutdown and before file removal, the CLI submits
+  the confirmed plan to the same binary, which rechecks it under the server
+  lock. A failed removal keeps the database for retry. See the server's
+  [offline teardown](../server/DESIGN.md#offline-uninstall-teardown).
+- **Resources kept.** The plan names remote pools and keeps Docker images.
+  Docker pools are kept when the database survives the uninstall, the
+  inventory is unavailable, or their daemon does not answer. The command
+  prints how to find and remove the remaining Docker resources. Directories
+  relocated by server configuration, provider-configured disk directories,
+  and files named by `DISCOBOX_CONFIG_FILE` and
+  `DISCOBOX_CLIENT_CONFIG_FILE` remain outside file discovery.
 - On the local side, uninstall removes Includes whose generated files are being
   removed or are already gone. From WSL it also removes the distribution's
   Includes in the Windows SSH config, identified by the generated file's
@@ -666,6 +685,29 @@ is an error rather than a lost convenience.
     it last answered (`serverPoll.answeredAt`; with one server, when `List`
     came back), so the window can say how old those rows have got rather than
     drawing them as current.
+  - **A beat reads only what moved** where a server streams its events
+    ([ADR 26-12-03-793](../docs/adr/26-12-03-793-the-console-follows-the-sandbox-event-stream.md)).
+    Each server's data source keeps a copy of its sandboxes
+    (`sandboxFollow`, `internal/cli/tui_follow.go`) and follows that
+    server's `GET /projects/{projectId}/events` for the window's life. An
+    event marks its box and wakes the window (`ListingChanged`). An action
+    the window takes on a box marks it too (`changedBox`), without a wake:
+    the window reads after an action anyway, and that read is owed the
+    action's result before its event lands. A beat then
+    reads with `GetSandbox` the marked boxes and the box in focus
+    (`tui.ListFocus`, which `List` is given), and lists the project whole only
+    when the stream cannot account for the rest: before it has caught up, on
+    its catching up from a start or a `reset`, every `relistEvery` (60s), and
+    when more than `relistMarks` boxes are marked. A row is always a box the
+    API served, never one built from an event's data. A stream refused (an
+    older server) or dropped lists whole on every beat, which is the polling
+    above, and a dropped one is resumed from its cursor after the server's
+    `retry:`, doubling while it fails to catch up. A deleted box is marked as
+    well as dropped, so a read in flight that puts it back is read again. The
+    per-box harness-change preview follows the same rule: only the boxes this
+    beat read are asked again, and the rest keep their answer while their
+    candidate is the same (`refreshHarnessChanges`). The credential inbox and
+    the refused credentials are still one project-wide read a beat.
   - **The primary is a server like the others here**
     ([ADR 0122](../docs/adr/0122-a-window-that-polls-lists-the-servers-that-answer.md),
     which supersedes ADR 0116 §4's "the primary not answering fails the
@@ -1047,8 +1089,16 @@ that never answers has died and is given `StartTimeout`; one that answers
 `starting` is working and is given `ReadyTimeout`; one that answers
 `upgrading_pools` has started and is bringing its pools onto its agent, and is
 given `UpgradeTimeout` from when that is first seen: the server's own bound
-(`health.PoolUpgradeWait`) and a minute (ADR 26-11-14-624). Each new phase is drawn on
-one status line ("Upgrading pools: <n> left" for the second) — rewritten in place and taken back down before the command that
+(`health.PoolUpgradeWait`) and a minute (ADR 26-11-14-624). A server that cannot
+listen yet because another still holds the data directory — most often one
+`admin server shutdown` just stopped, still powering off its pools — writes
+what it waits on to the launch's wait record (`endpoint.StartupWaitFileEnv`);
+that is shown as its phase and is given the server's own bound on that wait
+(`health.LockWait`) and a minute, from when it is first seen, so the server's
+refusal through its error record arrives before the CLI gives up (see [the server singleton](../server/DESIGN.md#single-server-per-data-directory)). Each new phase is drawn on
+one status line ("Upgrading pools: <n> left" for the second, followed by the
+first failing pool's name and error, and how many have one, when health
+carries `poolErrors`) — rewritten in place and taken back down before the command that
 wanted the server writes anything — so the wait says what it is waiting for
 without leaving a phase per line scrolled above unrelated output. The child's output goes to a log file
 (`endpoint.ServerLogPath`), and the last launch's tail is what a failed wait
@@ -1131,21 +1181,26 @@ The registry is spelled `remote`, git's name for the same thing — `add`,
 `rename` and `rm` change it and running it bare lists it — because
 `admin server` already names the process.
 
-The global `--project` flag is hidden from help: it still works everywhere,
-and the console and scripts still pass it, but a project is advanced
-configuration and belongs with the rest of it under `discobox admin`.
+The global `--project` flag is the supported way for a program to choose the
+project per invocation (a host tool driving `discobox run --from-json`, the
+console), so help and the CLI reference offer it. `DISCOBOX_PROJECT` is its
+default, and `default` its own; creating and configuring projects stays
+under `discobox admin`.
 
 `discobox admin project` is the only command group not scoped by the global
-`--project` flag: its arguments name the project being acted on, resolved by
-`resolveProjectID` from the same selectors `--project` accepts (the `default`
-alias, a full or short ID, or the display name). `set-default` moves the flag
+`--project` flag, so its help and reference entries leave the flag out
+(`ignoresGlobalFlagsAnnotation`; it still parses): its arguments name the project being acted on, resolved by
+`resolveProjectID` from the `default` alias, a full or short ID, or the
+display name. The global `--project` is passed to the server as given, so it
+takes only a full ID or `default`. `set-default` moves the flag
 `default` resolves to, so it is how `--project`'s own default is chosen; there
 is no unset. `create --from` copies an existing project's configuration
 ([ADR 0023](../docs/adr/0023-projects-are-created-by-copy-and-deleted-only-when-empty.md)),
 with `--copy` selecting what comes across and `--copy none` taking nothing.
 
 `discobox rm DISCOBOX...` (`internal/cli/rm.go`) is the everyday archive, with
-`delete` and `remove` as aliases, and `admin box rm` stays the raw form. Both post the
+`delete`, `remove` and `archive` as aliases, and `admin box rm` (aliased the
+same) stays the raw form. Both post the
 same DELETE — which archives rather than destroys
 ([ADR 0022](../docs/adr/0022-sandbox-deletion-is-archive-then-confirmed-purge.md) §2)
 — and both report each argument independently through `runActionMany`, so one
@@ -1166,7 +1221,7 @@ the console's archive says the same on its report line, with `A` (the archived
 row leaves the list at once) then `U` as the way back (`archiveKept`). None asks first: archiving is the reversible step, and whether a box's
 state is safe to lose is not something the CLI can judge. What the root command adds is the
 reference rule (`resolveSandboxReference`): an argument is a name from the
-listing `discobox ls` shows, or an ID. Its candidates are that whole listing, archived
+listing `discobox ls --archived` shows, or an ID. Its candidates are that whole listing, archived
 discoboxes included, rather than the runtime candidates a picker offers —
 archiving needs no runtime, and a name the listing still shows must not come
 back as no such discobox. Purging has no root spelling: destroying data now is
@@ -1194,9 +1249,19 @@ A box down from a power-down it asked for itself says why beside that state
 (`runtime.powerDown`): `stopped (idle)`, `paused (asleep)`, `stopped (shell
 exited)` in tables, the picker and completion (`sandboxDisplayState`), and a
 sentence in place of the name under the console's cursor
-(`tui.Sandbox.PowerDown`); there a reason this CLI does not know is left
+(`tui.Sandbox.Down`); there a reason this CLI does not know is left
 unsaid. `discobox events` keeps the API's word, `why=idle|sleep|exit` after
 `power=`, as it does for the state.
+
+A box a restart of its pool's VM stopped (`runtime.poolRestart`,
+[ADR 26-12-02-200](../docs/adr/26-12-02-200-a-pool-restart-that-stops-boxes-is-recorded-and-each-box-says-why-it-stopped.md)
+§5) says so until it runs again: `stopped: its pool's VM was restarted at
+<time>: <reason>` in `ERROR` when there is no reconcile failure
+(`sandboxMessage`), and in the same place under the console's cursor, the
+later of it and a power-down (`downSentence`), with no warning on the row.
+`discobox events` prints `why=pool-restart`. `wait` refused because the box
+is not running adds the restart to its refusal. The pool's `lastRestart`
+is `LAST RESTART` in `admin pool get` and a line on the console's pool card.
 
 Which *name* that is, is `nameMatch` (`internal/cli/shell.go`), and `rm` is the
 command that made the distinction necessary. The NAME column is
@@ -1479,11 +1544,14 @@ root's help and usage functions), the way rex draws it
   for a string, a custom type's name). Its description is drawn as a
   lowercase fragment (`lowerFirst`), so a usage may still be written as a
   sentence. A command's own flags are under `Options:`, the persistent flags
-  it inherits under `Global options:`, in one aligned column.
-- `--auto-start-server`, `--iroh-log`, `--iroh-relay` and `--project` are
-  hidden flags: they work, and help does not offer them. `--server` and
-  `--token` show no default: one is this machine's socket path, said in words,
-  and the other may be a credential from `DISCOBOX_TOKEN`.
+  it inherits under `Global options:`, in one aligned column. A group that
+  ignores a global flag names it in `ignoresGlobalFlagsAnnotation`, and its
+  help and reference entries leave it out (`offeredInheritedFlags`).
+- `--auto-start-server`, `--iroh-log` and `--iroh-relay` are hidden flags:
+  they work, and help does not offer them. `--server`, `--project` and
+  `--token` show no default: the first is this machine's socket path and the
+  second this shell's `DISCOBOX_PROJECT`, both said in words, and the last may
+  be a credential from `DISCOBOX_TOKEN`.
 - A command that draws its own help (`admin provider create`/`update`) keeps
   its help function.
 
@@ -1493,7 +1561,8 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
 `command_conventions_test.go` walks it and enforces what it can.
 
 - **Removing is `rm`**, with `delete` and `remove` as aliases, on every group.
-  `revoke` is an extra alias where it is the word for it (`trust rm`). What `rm` does is the group's: `admin box rm` archives,
+  `revoke` is an extra alias where it is the word for it (`trust rm`), and so is
+  `archive` (`rm` and `admin box rm`, the counterpart of `admin box unarchive`). What `rm` does is the group's: `admin box rm` archives,
   and `purge` is the verb that destroys.
 - **Listing is `ls`**, with `list` as an alias, and every `ls` takes `-q`. That
   prints one line per entry, and the line is what the group's other verbs take:
@@ -1521,6 +1590,8 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
   that runs a command takes it after `--` ([Choosing a Sandbox
   Interactively](#choosing-a-sandbox-interactively), `discobox exec` above;
   [ADR 26-10-24-254](../docs/adr/26-10-24-254-a-discobox-is-one-positional-and-flags-take-one-type-each.md)).
+  `pull` is the one exception: it reads git pull's own shape, options anywhere
+  and DISCOBOX where git takes the repository ([ADR 26-12-02-789](../docs/adr/26-12-02-789-pull-fetches-a-boxs-branch-and-git-pull-merges-it-on-the-host.md)).
 - **One kind of value, one type** (ADR 26-10-24-254 §2). A length of time is
   `lifetime.Flag` (`forever` only where it is allowed, `NewLapsingFlag`
   otherwise) and `--since` its words back from now; a size is
@@ -1619,9 +1690,9 @@ their own flags up to the `--` that starts the command, so a shorthand written
 before it is this CLI's, and `discobox exec -c 'go test ./...'` is a plausible
 thing to type. A `-c` that meant `--clone` would take that command as a source
 path and run a login shell with the command dropped. Unclaimed, it says
-`unknown shorthand flag: 'c'` instead. The commands that turn flag parsing off outright (`cp`, `tools ssh`,
+`unknown shorthand flag: 'c'` instead. The commands that turn flag parsing off outright (`cp`, `tools ssh`, `pull`,
 `admin provider create|update`) are unaffected either way: a `-c` after those
-is rejected by cp, or belongs to ssh or to the provider catalog, and never reaches this flag
+is rejected by cp, or belongs to ssh, git pull or the provider catalog, and never reaches this flag
 table.
 
 ## Listing Order
@@ -1643,13 +1714,37 @@ as the table: the order is the CLI's answer, not a table-rendering detail.
 program in the discobox's primary terminal last reported of itself over
 OSC 7501 (`sandboxProgramStatus`, ADR 26-10-16-424 §5): `working`, `idle`,
 `done`, `error`, or `blocked`, with what it is blocked on (`blocked:permission`),
-and `-` with none. It is read from the agent status the listing already carries
+and `-` with none. A box tagged `needs-input` or `blocked` whose program has
+ended its turn is posted by its sandbox agent as blocked with that tag as its
+kind (`blocked:blocked`, `blocked:needs-input`, ADR 26-12-04-064). `ls` and
+the console's list read it as posted; the console's stream path, which can be
+newer than the poll, repeats the join from the listed tags (see
+`internal/tui/DESIGN.md`), the one place this client makes it. It is read from the agent status the listing already carries
 (`runtime.agentStatus.sessions[].programStatus`) through a local struct, for the
 reason the server's display name is: the payload is whatever the box's agent
 sent. It is none for a discobox that is not running, whose row keeps the last
 status it posted, and a state this client does not know reads as none. The
 program's text is made displayable before it is kept: no control characters,
-bidirectional overrides or invisible formatting.
+bidirectional overrides or invisible formatting. `get` shows AGENT too. On
+Linux a harness that ends is reported by the primary runner (ADR 26-12-01-895):
+`done`, or `error` with a msg naming its status, which the discobox's name
+then carries (ADR 26-10-31-618).
+
+A running discobox whose primary terminal has ended shows how instead
+(`sandboxPrimaryEnded`, ADR 26-12-01-242 §4): its exec status as posted
+(`exited`, `failed`, `lost`; the newest primary session,
+`sandboxPrimarySession`), or `oom-killed` when `runtime.oomKill` names that
+terminal and is no older than its run. The last kill is said by
+`sandboxOOMKillSentence`: its command, its terminal, and whether the memory
+that ran out was the box's own or what it shares with other boxes. It comes
+after anything a person can act on in discobox, in one order owned by
+`sandboxErrorColumn` (recorded error or repair cause, then provisioning, then
+the kill) that `ls`, the single-box view and the console all read; the
+console draws the kill as a running box's warning, never for a stopped box.
+It is not in `sandboxMessage`, which
+the image-gone dialog reads as the reason a box cannot start. The command is
+the box's, escaped for the terminal; `discobox events` prints the kill's
+count and quoted command (`oom-kills=`, `oom-killed=`).
 
 The same status carries the box's provisioning (`runtime.agentStatus.provision`,
 its `provision.json`, ADR 26-10-16-423 §6), read the same way
@@ -1690,7 +1785,9 @@ first each discobox's state now, then each change (`events.go`).
   ID the stream gave in `Last-Event-ID` — an event's, or one the stream sent
   alone to say where it stands — so nothing prints twice and nothing is
   skipped. The first connection's failure is the command's, as is a 4xx on
-  any later one; a later 5xx or network failure is waited out.
+  any later one; a later 5xx or network failure is waited out. A stream that
+  sends nothing for `sse.QuietAfter` (three of the server's `sse.PingEvery`
+  comments) is taken for a half-open connection and dropped.
 - `DISCOBOX` filters client-side, by the ID `resolveListedSandbox` gives; the
   route has no filter. A `reset` is printed whatever the filter.
 - A line is the time, what happened, the name (the event's: what `ls`
@@ -1699,9 +1796,48 @@ first each discobox's state now, then each change (`events.go`).
   `state=`,
   `desired=` when it is not `present`, `power=`, `agent=` with the
   program's state, what it is blocked on and its app, and `tags=` when it has
-  any (ADR 26-11-01-560 §2). In a box with the discobox API it reads the
+  any (ADR 26-11-01-560 §2). Then what raises a console band on the box, each
+  only when present (ADR 26-12-02-358 §5): `approvals=N`, with the kinds in
+  parentheses when any is not a credential request (`formatApprovals`),
+  `rejected=N`, and `harness-changes`. The text line gives counts, never a
+  candidate ID or secret; `-o json` carries the IDs, so a script can tell a
+  new one from one it has seen. In a box with the discobox API it reads the
   box's whole project, as `ls` does. `-o json` is one line of
   JSON per event (`writeTerminalSafeJSONLine`): its `id`, `event` and `data`.
+- The console reads the same stream through the same `readSandboxEvents`, to
+  know which box to read again rather than to draw an event (`sandboxFollow`;
+  "Many Servers" above).
+
+## Telling the Host (`discobox notify`)
+
+`discobox notify` raises a desktop notification when a discobox starts
+waiting on its person, with no console open
+([ADR 26-12-02-939](../docs/adr/26-12-02-939-discobox-notify-tells-the-host-when-a-box-waits-on-a-person.md);
+`notify.go`).
+
+- It follows the event stream of every server `ls` lists (`servers`), one
+  goroutine each, over the same loop `discobox events` uses
+  (`streamSandboxEvents`). A server down or refusing a connection is waited
+  for, said once; one answering 4xx is no longer followed. It never starts a
+  server (`autoStart` false).
+- Each event's `approvals` and `rejections` go through
+  `attention.Seen`. What is new raises one notification for the box, its
+  lines in the console band's words (`CredentialRequest.Notice`,
+  `SecretRejection.Notice`) from one inbox read and one refusals read
+  through `apiDataSource`, the console's own decoding; a plainer line when a
+  read fails. A refusal on several boxes (a harness's) is announced once.
+  The stream's opening snapshot is not a baseline: what is already waiting
+  is announced once. Harness changes notify nothing.
+- `desknotify` raises it. When that fails the bell rings on stderr (and
+  always, with `--bell`), and the reason is printed when it differs from the
+  last one printed. Every notification is also a line on stdout.
+- A box is named as `ls` names it, its display name from one read of the
+  box when announcing (the event's `name` is the handle); a primary nobody
+  registered by the name it offers, when more than one server is followed.
+  Names are only said: what is remembered is keyed by the server's address,
+  which a name resolving mid-run cannot change.
+- One per user: `notify.lock` in the CLI state directory, the holder's pid
+  named to a second.
 
 ## Sandbox Display Name
 
@@ -1768,7 +1904,7 @@ positional requires it first (`admin terminal screen DISCOBOX TERMINAL_ID`)
   name, as described above.
 - A row's detail is `discobox ls`'s answer in the same words: the runtime state,
   the CHANGES word from `sandboxGitState.changes` (dirty, ready,
-  clean), and when it was last touched — so the choice between two discoboxes
+  partial, clean), and when it was last touched — so the choice between two discoboxes
   can be made on which one holds work. The git word is dropped rather than drawn
   as `-` when no agent has reported: a blank cell reads as a column, a dash
   mid-sentence reads as a value. The detail is fuzzy-matched like every other
@@ -1900,7 +2036,8 @@ session, `pkg/execstream/client`.
   reconnecting forever — the stop is observable, so the client acts on it instead
   of looping against a runtime that is gone. No attach restarts the sandbox;
   `discobox attach --raw` (`internal/cli/attach.go`) is deliberately a thin wrapper
-  over `attachSandboxTerminal` with the virtual primary id and nothing else, and
+  over `attachSandboxTerminal` with the virtual primary id, after only the
+  refusal of an archived discobox, and
   the client never starts a sandbox to keep an attach alive.
 - The way out of a terminal attach is the leader then `d` (`detachFilter`,
   `internal/cli/sandbox_terminals.go`), matched over the raw input bytes and
@@ -1954,6 +2091,14 @@ session, `pkg/execstream/client`.
   repainted on reconnect exactly like a terminal's; a piped exec's output has
   no such buffer — resuming it would need byte-exact output positions, which
   the shim does not provide — so it stays direct and fails on disconnect.
+  It sets `RequireExit`: a stream that ends without the exit frame (closed, or
+  an Error frame) is a cut, never the command's success, and
+  `execStreamCutError` reads the exec's record to say whether the command is
+  still running or ended after the cut, and names `admin exec logs` for the
+  rest of its output (#1831). Whichever transport, the command's result is
+  then read from the exec's record (`sandboxExecOutcome`), and only `exited`
+  with code 0 is a success: a record still running after the stream ended
+  (a TTY attach's Error frame) is an error, not exit 0.
   `SignalReady` and `OtherErr` are set to match: they only make sense once
   replay is in play, and only exist on the TTY branch.
 - Connection lifecycle notifications are transport events, not terminal output.
@@ -2067,8 +2212,9 @@ instead (below).
   — and it arrives in the same array, with no addresses and a `declared` mark.
   Nothing here treats it specially: a port with no reported address is dialed at
   the default host, which is the answer for a published or activated one.
-- The listing is polled rather than streamed. There is no project event stream
-  to subscribe to (ADR 0061), and the ports themselves reach
+- The listing is polled rather than streamed. The project's event stream
+  ([ADR 26-10-29-316](../docs/adr/26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md))
+  carries no ports, and the ports themselves reach
   the control plane on the sandbox-agent's own cadence (ADR 0046), which is what
   bounds freshness either way.
 
@@ -2110,7 +2256,7 @@ would reflect over the optionals instead and fail on every unset one.
 
 `discobox admin pool console [POOL]` attaches this terminal to a root shell on
 the machine hosting a pool's runtime — a WSL guest, a libkrun microVM, a
-droplet, the local Docker host — for debugging that backend
+vz VM, the local Docker host — for debugging that backend
 ([ADR 0051](../docs/adr/0051-the-pool-console-attaches-through-the-driver.md)).
 
 It reuses the attach machinery rather than inventing a second one: the same
@@ -2180,38 +2326,65 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   repairing") and exit 124, as `wait`'s `--for` does; `error` ends with
   `sandboxFailureReason`; any other refusal stands as the server answered it.
   `wait` reads the box the same way (`refusedTerminalBox`).
-- `wait --until` reads `blocked[:KIND]` and `finished` as OSC 7501 states for
-  the route (`finished` is `idle`, `done` or `error`), `idle[=D]` as quiet,
-  `exit`, and anything else as a hook (`hook:NAME` past a keyword)
-  (`parseWaitUntil`). A word that looks like a misspelled keyword (it, or its
+  While an exited terminal lingers, capture prints its final screen with
+  `terminalExitedNote` on stderr. The terminal takes no further input.
+- `wait --until` sends `blocked[:KIND]`, `idle`, `done` and `error` as
+  individual OSC 7501 states and prints the state that held. A blocked kind
+  can also be a waiting tag, `needs-input` or `blocked`, matched by the
+  sandbox agent. An agent error ends any wait on a state. `idle[=D]` also
+  requests terminal quiet for D (default 5s), gated by the effective report
+  in the shim. The other conditions are `exit` and named hooks
+  (`hook:NAME` for a reserved word, including the removed `finished`).
+  See [ADR 26-12-07-631](../docs/adr/26-12-07-631-wait-names-the-states-an-agent-reports.md).
+  A word that looks like a misspelled keyword (it, or its
   part before a `:` or `=`, one edit from a keyword or the keyword with up to
   two letters added, ignoring case: `nearWaitKeyword`) is refused with the keyword it suggests, since a hook no
   harness emits would wait out `--for`; a real hook named so is written
-  `hook:NAME`. Its first call counts from the terminal's last input
-  (`fromLastInput`) unless `--after` names a point; one that runs out its 60s
+  `hook:NAME`. Any other bare word must be a hook the box's harness
+  publishes, by its own or canonical name, read from the sandbox's harness
+  config (`checkHarnessHooks`, one read made only for a bare word);
+  `hook:NAME` and a harness declaring no list are not checked
+  ([ADR 26-12-01-879](../docs/adr/26-12-01-879-wait-until-refuses-a-hook-the-boxs-harness-does-not-publish.md)).
+  Its first call counts from the terminal's last input
+  (`fromLastInput`. A terminal never sent input counts from the start of
+  its run) unless `--after` names a point; one that runs out its 60s
   is made again from the resume point it answered, until something holds or
   `--for` passes (exit 124). A `--for` given is a limit even at `0s`, which
-  makes one call at the route's shortest bound (1s) and gives up; only
-  leaving `--for` out waits without one. It prints what held as `--until` would write it,
-  then the resume point (`waitAnswer`). The route is an observe, refused
+  makes one call at the route's shortest bound (1s) and gives up. Leaving
+  `--for` out waits without a limit. A terminal whose program has exited ends
+  any wait with exit, whatever `--until` named
+  ([sandbox-agent Runtime Rules](../sandbox-agent/DESIGN.md#runtime-rules)).
+  It prints what held as `--until` would write it (`error` for an agent's
+  error), then the resume point (`waitAnswer`). An agent's error then exits
+  1 with its message (`waitError`, ADR 26-12-01-895 §3). The route is an observe, refused
   while the box is not running ([ADR 26-10-12-711](../docs/adr/26-10-12-711-using-a-failed-discobox-with-no-container-repairs-it-once.md)
   §1), so a refused call reads the box (`awaitTerminalBox`): `starting` or
   `repairing` is waited out by `waitForSandboxCtx` within `--for` (exit 124,
   and the state on stderr, when it passes) and the call made again; `error`
   ends with `sandboxFailureReason`; any other state not running is named,
-  never started. A refusal is read from either form it comes in — the
+  never started, with the pool restart that stopped it when one did. A
+  refusal is read from either form it comes in — the
   agent's JSON, or a hop's plain text such as the pool's 404, which the
-  transport returns as `plainStatusError` (`refusal`, which `capture`
-  shares). On a running
-  box only a 409 on the primary terminal is called again
-  (`primaryTerminalNotUp`), each second for at most `terminalStartGrace` and
-  within `--for`: it is the primary not started yet, or one that ended, and
-  nothing tells those apart (a restarted box still lists its last run's
-  primary, ended), so an ended one costs the grace rather than a start
-  failing the wait. A `--for` that passes inside that grace, as `--for 0s`
-  always does, ends with the refusal rather than exit 124: an ended terminal
-  answers the same 409, and a timeout would hide that final failure. Any other
-  refusal stands. A failure is the server's
+  transport returns as `plainStatusError` (`refusal`, which `capture` shares). On a running
+  box two refusals are called again. One is the pool not reached
+  ([ADR 26-12-02-200](../docs/adr/26-12-02-200-a-pool-restart-that-stops-boxes-is-recorded-and-each-box-says-why-it-stopped.md)
+  §6): the server's 409 `sandbox pool is not reachable` (its words for a
+  pool whose agent is not there to ask, said while the pool may still read
+  ready), its 502 `the discobox's pool could not be reached`, or a
+  502, 503 or 504 in a hop's plain text (`poolNotReached`); or, while the
+  box reads running on a pool that reads not ready (`awaitTerminalBox`'s
+  `poolDown`), any 409, 502, 503 or 504, which covers the server's 409 once
+  the pool's heartbeat is stale. The agent's own JSON 502 or 503 from a
+  ready pool is lasting and is never called again. It is said once on stderr and called again
+  after 1 s, backing off to 5 s, until it answers, the box reads otherwise,
+  or `--for` passes (exit 124), with no bound of its own: a broken pool
+  host is restarted only after minutes. The other is a 409 on the primary
+  terminal (`primaryTerminalNotUp`), each second for at most `terminalStartGrace` and
+  within `--for`. The primary may be starting or may have been lost with an
+  earlier boot, so both cases get the same grace. A restarted box still lists
+  its last run's primary until it revives it in place. If `--for` passes within
+  that grace, including with `--for 0s`, wait returns the refusal so a lost
+  primary's 409 stays visible. Any other refusal stands. A failure is the server's
   `errorMessage`, or else the agent's report by the server's own rule
   (`sandboxcreate.ProvisionFailure`).
 
@@ -2227,7 +2400,8 @@ each, under `admin terminal` beside `attach` and `logs` and taking the same
   `input` prints a resume point too. A longer wait is a series of calls, each
   passing the last resume point as `--after`, so nothing between them is
   missed. `--after` is also where `--idle` counts from (ADR 26-11-04-204
-  §4): a terminal already quiet that long since the point answers at once.
+  §4). Quiet can answer at once after that interval if the effective
+  agent status is neither working nor blocked.
 
 Hooks are listed by `admin audit hooks`.
 ## Audit Reads (`discobox admin audit`)
@@ -2712,7 +2886,12 @@ a discobox with no source. The server derives it at create.
 text matched exactly, and `--tag` a tag selector, repeated. `--source` is
 matched here against what the column prints (`sandboxSource`), so it reads the
 same on every machine and takes no origin key. The directory `ls` runs in is
-not a filter there either.
+not a filter there either. The archived discoboxes are left out by the
+console's own test (displayed `archived` or `archiving`, `toTUIState`), as the
+console leaves them out until `A`, so a failed archive, displayed `error`,
+stays listed; `--archived` lists them too, in every output
+([ADR 26-12-01-697](../docs/adr/26-12-01-697-ls-leaves-out-archived-discoboxes-unless-asked.md)).
+That is `ls`'s alone: the shared listing (`listProjectSandboxes`) keeps them.
 
 The commands that take a discobox by name or offer a pick — the pickers
 behind `attach`, `push`, `proxy` and `tools`, `exec`, `cp`, and `rm`,
@@ -2817,14 +2996,59 @@ See [ADR 0001](../docs/adr/0001-sandbox-origin-and-remote-source-push.md),
 [ADR 26-10-10-545](../docs/adr/26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md) and
 [`internal/sandboxcreate`](internal/sandboxcreate/DESIGN.md).
 
+## Pulling a Discobox's Commits (`discobox pull`)
+
+`discobox pull` (`internal/cli/pull.go`) is git pull with a discobox where git
+takes the repository ([ADR 26-12-02-789](../docs/adr/26-12-02-789-pull-fetches-a-boxs-branch-and-git-pull-merges-it-on-the-host.md)).
+git pull's options pass through untouched; DISCOBOX is the first word that is
+not an option (`parsePullArgs`, with a table of git pull's value-taking options
+as `splitSSHArgs` has for ssh), and the words after it are branches in the box.
+`--source` is the command's own; a root flag written after `pull` is refused,
+since the root reads its flags only before the command.
+
+- **Two git steps.** `pullFromBox` finds the box's checked-out branch
+  (`ls-remote --symref`) and fetches each branch into
+  `refs/remotes/discobox-<ID>/<branch>` (no tags, no submodules); then
+  `git pull <options> . <those refs>` merges or rebases them. Merge, rebase,
+  conflicts and exit status are git's; those refs are the only record.
+- **The box's ssh reaches the box's URL alone.** The URL is
+  `tools.Remote.GitURL`, the user is `-l <ID>`, and `GIT_SSH_COMMAND` is built
+  from the `startSSHClientSession` options (the CLI as ProxyCommand, the
+  enrolled key, a pinned host key, `-F none`) and set on the box-facing
+  processes only. The merge runs in the user's own environment, so submodules,
+  LFS and every other remote reach their hosts as always. Nothing is written
+  to ssh_config and no remote is added; the first pull enrolls a key, as
+  `tools ssh` does.
+- **What the box wrote is box text.** The box-facing steps' output goes
+  through `terminalSafeWriter` (keeping `\r`; the fetch asks for `--progress`
+  when stderr is a terminal, since its stderr is a pipe), and they run with no
+  hooks, since their environment carries the token the ProxyCommand needs.
+  The merge prints what it merges as it is, so before it starts
+  `checkPulledText` refuses a fetched ref if what it brings holds a terminal
+  control (`terminalControl`: C0, DEL, C1, bidi overrides; narrower than
+  `terminalSafe`, so a no-break space or an emoji in a file name passes). What
+  it brings is the paths changed since the merge base (every path with no
+  HEAD or no history in common), listed with plumbing at the top of the work
+  tree so no directory or `diff.relative` narrows them; the files among them
+  git may open as `.gitattributes` or `.gitmodules` on some disk
+  (`gitReadsAsConfig`: any case, HFS+-ignored characters, NTFS trailing dots
+  and short names), since git quotes their values in its errors; and the
+  messages of commits HEAD lacks. `checkPullBranch` holds every branch name,
+  the box's own included, to `git check-ref-format --branch` and to
+  `terminalControl`.
+- The working tree is `sandboxSSHFolder`'s, the directory every host tool is
+  handed, refused when the record's path is not absolute in the box.
+
 ## Re-delivering Source (`discobox push`)
 
 `discobox push` (`internal/cli/push.go`, `internal/sandboxpush`) sends local commits
 into the origin on its pool that a source's sandbox fetches from, so work done
 here since create can be rebased onto there. It acts per source — every source
-of the sandbox that came from a directory on a machine, or the one `--source`
-names; a source that is a remote URL has no checkout to push from
-(`sandboxpush.CheckPushDelivered`). Nothing in the sandbox moves: it gains
+of the sandbox, or the one `--source` names. A source that is a remote URL has
+no checkout to push from, and is **refreshed** instead (below). A directory
+that was not a repository when the box was made (`noLocalRepository`, `-i
+notes/`) has no commits to send, and is skipped unless `--source` names it.
+Nothing in the sandbox moves: it gains
 `discobox/<branch>` (`sandboxpush.PoolRemote` — `origin/<branch>` in a discobox
 created before pools cached Git), and whoever is working in it rebases when
 they choose. A sandbox no longer follows the developer's repository unattended
@@ -2843,6 +3067,30 @@ rewrites away routinely. Uncommitted changes are reported, never pushed.
 
 `--branch` pushes another local branch under its own name, which the sandbox sees
 as `origin/<that branch>`, leaving the branch it tracks alone.
+
+**A remote source is refreshed**
+([ADR 26-11-24-142](../docs/adr/26-11-24-142-a-push-refreshes-a-remote-sources-pool-copy-of-its-remote.md),
+`refreshOneSource`, `sandboxcreate.RefreshSource`). Its pool copy of the
+remote — the namespace's `refs/remotes/origin/*` and tags — is brought up to
+the remote; the namespace's branches, the delivery and the sandbox's state are
+not touched. The sandbox takes it in with
+`git fetch discobox '+refs/remotes/origin/*:refs/remotes/origin/*'`
+(`sandboxcreate.RefreshCommand`); its `discobox` remote's default refspec is
+unchanged, so a plain fetch of it never rewinds an `origin/*` fetched from the
+remote. The order is a first delivery's: the source's `pull` route, anonymous;
+on `needs_credential` the `git.credentials` policy — `lend` fills a credential
+and calls the route again with it, `local` fetches into this client's cache of
+the remote (negotiating against the pool's copy first) and pushes what was
+added or moved, `ask` asks, or with nobody to ask
+reports the source skipped (failed when `--source` names it); `unreachable`
+falls back to `local`. Inside a discobox it is always `local`. `--branch B`
+refreshes the remote's `B` and the tags; without it every branch is. Only the
+pool's own refresh drops the branches the remote dropped: a refresh made here
+is a push, and a pool takes no delete in a push (`receive.denyDeletes`), so it
+adds and moves branches and drops none. `--force` means nothing to a refresh: it
+is refused when `--source` names only a remote source. The console's
+automatic push never refreshes: a refresh reaches the remote and may need a
+credential decision, which only a person asking for it can make.
 
 **A discobox still waiting for its source is delivered instead.** A create can
 fail after the discobox is already provisioned — the push itself failed, or the
@@ -3022,6 +3270,9 @@ waited through: `awaitSourceRequested`, `waitForSandboxCtx` (and `wait`'s
 (`sandboxStoppedAttachDone`), which reconnects across the rebuild. `discobox ls`
 shows the state as `repairing` and that cause in its ERROR column
 (`sandboxMessage`), since recording the repair cleared the error the row had.
+A box being deleted whose removal keeps failing has no error either (a purge is
+retried, never settled), so `sandboxMessage` shows its `runtime.deleteError`
+there when there is no `errorMessage` (ADR 26-12-05-146 §2).
 A sandbox that settles failed on its automatic repair's generation, with that
 repair never having landed (`landedAt` absent), has had its one: `sandboxFailureReason` adds the failure that repair was answering and
 `discobox admin box repair <id>`, unless the message already names it.
@@ -3304,7 +3555,8 @@ workspace, and the sandbox comes up with the files as uncommitted changes.
   a source to build and push to a Git remote. Nothing was declined
   there, so unlike a declined directory it keeps its source.
 - With no terminal there is nobody to ask and the directory is copied, the same
-  way a dirty workspace is.
+  way a dirty workspace is. A run a program drives with `--machine` asks it as
+  a `copy-directory` event, and copies when the program will not answer.
 
 See [ADR 0045](../docs/adr/0045-a-directory-with-no-repository-is-delivered-by-push.md),
 [ADR 0073](../docs/adr/0073-a-directory-with-no-repository-is-copied-only-when-asked.md)
@@ -3416,7 +3668,9 @@ variable, to give on, or both; existing is the whole of the permission
   [--harness HARNESS | --project-wide] [--as VAR] [--route ROUTE]… [--for LIFETIME]
   [--delegate]` binds and says what it did in a sentence — what the target now
   holds, where it may be sent, how long it lasts, and for a discobox the
-  `eval "$(discobox-access env)"` a running shell takes it up with. `--as`
+  `eval "$(discobox-access env)"` a running shell takes it up with (for a
+  value handed over in its variable, the file it names in `VAR_FILE`,
+  ADR 26-12-01-794). `--as`
   defaults to `secretenv.Name`; `--delegate` alone binds only to give on.
   `--raw env|file` hands over the value itself (ADR 26-10-27-840), of a
   secret that `secret create/update --allow-raw` allows, and the sentence
@@ -3491,11 +3745,34 @@ as one object whose fields are the run flags', with bindings as `secret`,
 `envVar`, `routes` and `delegate`, the API flag as `discoboxApi`, and the egress
 level as `egress` (`allow`, `denyByDefault`, `passthrough`, as the API writes it). It fills the same
 `runCommandOptions` the flags do, so one validation and one create path serve
-both; it refuses any run flag or word beside it rather than merging two
-answers, forces `-d`, asks nothing (stdin is the request), and prints the
-created discobox as JSON. It exists for an agent in a discobox making another,
+both; it refuses any run flag or word beside it but `--machine` rather than
+merging two answers, forces `-d`, asks nothing (stdin is the request), and
+prints the created discobox as JSON. With `--machine` beside it, stdin goes on
+past the request with answers, and the run asks (below). It exists for an agent in a discobox making another,
 which would otherwise quote a prompt through a shell, and it is what the in-box
 skills teach.
+
+`--machine` (`machine.go`, ADR 26-12-03-272) makes `run` a conversation with
+the program that started it, with flags or with `--from-json`. A
+`machineSession` rides the command's context: stdout is JSON events, one per
+line (`progress`, `note`, `question`, then exactly one `result` or `error`),
+and stdin, past the request (one `json.Decoder` reads both), is answers.
+`pickOne` asks the session instead of drawing a picker, so every question
+`run` asks is an event; `pickerOptions.kind` names it (a question without one
+is never sent) and `unanswered` is what stdin ending takes, the choice the
+command makes without a terminal. There is no timeout. The SSH Include
+question is not asked of a program (`inlineSSHIncludePrompt`): the config is
+left alone and its hint is a note. The status line is sent to `io.Discard` and
+its steps and notes go to the session; stderr stays human text. Every event
+is written through `writeTerminalSafeJSON`, compacted to one line. Git's own
+prompts are not relayed (the command stays `sandboxgit.WithNoninteractive`),
+so lending reads the credential helper alone. An `error` event is an RFC 9457
+problem: `sandboxcreate.ResponseError` keeps the server's as a
+`ProblemError`, for the create's own calls and `cli`'s alike, and a
+`createdSandboxError` names the box a run that failed after creating it left
+behind. A run refused before it has a session — by the root's
+`PersistentPreRunE` — is ended in its error event by `failMachineRun`, from
+`Execute`.
 
 The SSH sync every create ends with (`syncSSHConfigAfterCreate`) is skipped,
 with a note, when the server refuses it with a 403: a discobox creating
@@ -3643,8 +3920,9 @@ listener that reverse-proxies onto the same server the API client uses, and
 returns that address for the duration of the command. An `http(s)` endpoint is
 already addressable and is returned unchanged.
 
-Everything that shells out to git shares it — `sandboxcreate.DeliverSource`
-(push at create), `sandboxpush.Push` (re-push) — so neither the local socket, which is the default endpoint, nor a peer address
+Everything that shells out to git through the server shares it — `sandboxcreate.DeliverSource`
+(push at create), `sandboxpush.Push` (re-push); `pull` reaches the box over its
+ssh session instead (see [Pulling a Discobox's Commits](#pulling-a-discoboxs-commits-discobox-pull)) — so neither the local socket, which is the default endpoint, nor a peer address
 is a server only half the CLI can reach.
 
 ## Harnesses

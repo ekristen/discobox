@@ -46,7 +46,10 @@ Flags go before the request kind and ID. `--timeout 1h` controls the wait
 deny it. A wait that runs out prints the request as `pending`, says how to
 resume, and exits 3 — wait again on the same ID. A brief network or relay
 failure while waiting does not end the wait; it keeps polling. A denial is final: report it rather than requesting the same access
-again. Pending notices appear on stderr, including in JSON mode; stdout holds
+again. A denial may come with a message from whoever denied it, printed under
+the status and in `message` with `--json`: why, and what to do instead ("too
+wide: ask for read-only on one repository"). Read it and act on it: a new,
+different request that follows it is fine; the same request again is not. Pending notices appear on stderr, including in JSON mode; stdout holds
 the result.
 
 ## 1. Check what you already have
@@ -100,8 +103,9 @@ discobox-access request \
 - `--name` names the credential the way a person would recognise it
   (`github`, `npm`, `openai`).
 - `--env-var` is the variable you want it in. Once granted, it is set for
-  every command you start from then on; a shell already running keeps its old
-  environment, so start a new one.
+  every command your discobox starts from then on; your harness's tool shell
+  keeps the environment the harness was launched with, so take it up with
+  `env` (§3).
 - `--route` is each place you will send it, one route per flag, as narrow
   as the task: the person approving reads every route, and a narrow one is
   easier to say yes to. It is sent nowhere else: a request carrying it
@@ -254,9 +258,17 @@ eval "$(discobox-access env)"
 it now: a placeholder your egress exchanges, never the credential itself
 (`--json` for the map). A person may instead hand you a credential's real
 value (`list` says `the value itself`): one in a file is printed as the file's
-path, one in its variable is left out of `env` and reaches only commands
-started after it arrived. Send it only where it is meant to go; a request
-carrying it anywhere else is refused, and recorded.
+path. One in its variable is never printed: the variable holds it only in a
+new discobox exec or terminal, never in your running harness or the commands
+it runs. `env` prints `VAR_FILE` instead, the path of the file holding it, so
+read it from there (`"$(cat "$VAR_FILE")"`) or give the path to a program that
+takes one, rather than asking for it again. The file follows the grant by a
+few seconds, as the variable does. `list` names the file's variable beside the
+credential; when it names none, `env` names no file for it either: have the
+person restart your harness, or bind it to you in a file instead. A request
+cannot ask for that, since how a value is handed over is the person's choice;
+say why in its `--justification`. Send it only where it is meant to go; a
+request carrying it anywhere else is refused, and recorded.
 
 A request the credential is not allowed to go on is refused by the egress
 before it leaves, and the reason is in the response and in the audit (§6):
@@ -399,13 +411,14 @@ discobox run -d . \
 discobox secret request ls -o json
 discobox secret request get <request-id>
 discobox secret request approve <request-id>
-discobox secret request deny <request-id>
+discobox secret request deny <request-id> [-m 'why, and what to ask for instead']
 ```
 
 - **You see and answer only your own discoboxes' requests.** The listing holds
   nothing else, and the server refuses any other.
 - Read each request's `justification` and routes. Approve what the worker's
-  task needs and what you were delegated; deny the rest, or approve it
+  task needs and what you were delegated; deny the rest, saying why and
+  what to ask for instead with `-m` (the worker reads it), or approve it
   narrower (`discobox secret request approve --help` says how).
 - The server approves only under a delegate binding you hold of that secret:
   the worker's binding is made under it, held to its routes as well as its
@@ -423,7 +436,7 @@ on a question. Read its screen to tell which, and answer it:
 ```bash
 discobox capture <discobox-id> --trim
 discobox send <discobox-id> "carry on and commit when the tests pass" && discobox send-key <discobox-id> Enter
-discobox wait <discobox-id> --until finished --until blocked
+discobox wait <discobox-id> --until done --until idle --until error --until blocked
 ```
 
 `wait` counts from the input you just sent, so it never misses the answer;

@@ -2,6 +2,7 @@ package sandboxes
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -11,33 +12,46 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/services"
 )
 
-// PullSandboxSource lends a credential only for this synchronous request. It
-// never passes through intent or a resource that might persist the credential.
-// The credential is the client's own (username and password), or a secret of
-// the project the client names, which this resolves and lends in its place
-// (ADR 26-12-04-512 §2).
-func (s *Service) PullSandboxSource(ctx context.Context, projectID, sandboxID, slug string, input services.PullSandboxSourceBody) (*model.Sandbox, error) {
-	principal, _ := auth.PrincipalFromContext(ctx)
-	if principal.Type == auth.PrincipalTypeSandbox {
-		return nil, apperrors.NewStatusError(http.StatusForbidden, "a sandbox cannot lend Git credentials")
+// PullSandboxSource has the pool pull a remote source over HTTPS: anonymously,
+// or with a credential lent only for this synchronous request, which never
+// passes through intent or a resource that might persist it. The credential
+// is the client's own (username and password), or a secret of the project the
+// client names, which this resolves and lends in its place (ADR 26-12-04-512
+// §2).
+//
+// For a source still owed its delivery the pull is that delivery (ADR
+// 26-10-23-948), and the answer is the sandbox. For a delivered source it is
+// a refresh (ADR 26-11-24-142 §4): the pool brings the source's namespace's
+// record of its remote up to the remote, and the answer is what that did.
+// Exactly one of the two is returned.
+func (s *Service) PullSandboxSource(ctx context.Context, projectID, sandboxID, slug string, input services.PullSandboxSourceBody) (*model.Sandbox, *sourcecache.Refresh, error) {
+	var credential *sourcecache.Credential
+	if password, ok := input.Password.Get(); ok {
+		credential = &sourcecache.Credential{Username: input.Username.Or(""), Password: password}
+	} else if input.Username.IsSet() {
+		return nil, nil, apperrors.NewStatusError(http.StatusBadRequest, "a Git credential needs its password")
 	}
 	secretRef := strings.TrimSpace(input.Secret.Or(""))
-	lent := input.Username.IsSet() || input.Password.IsSet()
-	switch {
-	case secretRef != "" && lent:
-		return nil, apperrors.NewStatusError(http.StatusBadRequest, "name a secret or lend a username and password, not both")
-	case secretRef == "" && !lent:
-		return nil, apperrors.NewStatusError(http.StatusBadRequest, "name a secret, or lend a username and password")
+	if secretRef != "" && credential != nil {
+		return nil, nil, apperrors.NewStatusError(http.StatusBadRequest, "name a secret or lend a username and password, not both")
+	}
+	// A sandbox may have its pool pull anonymously, as it may have it pull any
+	// public HTTPS remote into that remote's cache; it never lends, its own
+	// credential or a named secret.
+	principal, _ := auth.PrincipalFromContext(ctx)
+	if principal.Type == auth.PrincipalTypeSandbox && (credential != nil || secretRef != "") {
+		return nil, nil, apperrors.NewStatusError(http.StatusForbidden, "a sandbox cannot lend Git credentials")
 	}
 	if err := authorizeRequestedScopes(ctx, []string{poolagentauth.ScopeSandboxWrite}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sb, err := s.store.GetSandbox(ctx, projectID, sandboxID)
 	if err != nil {
-		return nil, apperrors.NotFound(err, "sandbox not found")
+		return nil, nil, apperrors.NotFound(err, "sandbox not found")
 	}
 	var source *model.GitSource
 	for _, entry := range clientDeliveredSources(sb) {
@@ -46,34 +60,46 @@ func (s *Service) PullSandboxSource(ctx context.Context, projectID, sandboxID, s
 			break
 		}
 	}
-	if source == nil || source.CacheKey == nil || !strings.HasPrefix(*source.CacheKey, "remote/") || source.Checkout == nil || source.Checkout.Commit == nil {
-		return nil, apperrors.NewStatusError(404, "source has no remote to pull")
+	if source == nil || source.CacheKey == nil || !strings.HasPrefix(*source.CacheKey, "remote/") {
+		return nil, nil, apperrors.NewStatusError(http.StatusNotFound, "source has no remote to pull")
+	}
+	if secretRef != "" {
+		if s.secrets == nil {
+			return nil, nil, apperrors.NewStatusError(http.StatusServiceUnavailable, "secrets are not available to pull with")
+		}
+		token, secretID, err := s.secrets.ResolveSecretForPull(ctx, sb, secretRef, sourceRemote(source))
+		if err != nil {
+			return nil, nil, err
+		}
+		// GitHub takes any username with a token; Forgejo and Gitea take this one.
+		credential = &sourcecache.Credential{Username: "x-access-token", Password: token}
+		slog.InfoContext(ctx, "pulling a source with a named secret", "projectId", projectID, "sandboxId", sandboxID, "source", slug, "secretId", secretID, "actor", principal.Actor())
 	}
 	if sb.SourceDeliveredAt != nil || sb.SourceDeliveries[slug].Status == sourcecache.Delivered {
-		return sb, nil
+		refresh, err := s.refreshSandboxSource(ctx, sb, source, slug, input.Branch.Or(""), credential)
+		return nil, refresh, err
+	}
+	sb, err = s.pullOwedSource(ctx, sb, source, slug, input, credential)
+	return sb, nil, err
+}
+
+// pullOwedSource delivers a source the sandbox is still owed by a pool pull
+// of the commit it was created from.
+func (s *Service) pullOwedSource(ctx context.Context, sb *model.Sandbox, source *model.GitSource, slug string, input services.PullSandboxSourceBody, credential *sourcecache.Credential) (*model.Sandbox, error) {
+	if input.Branch.IsSet() {
+		return nil, apperrors.NewStatusError(http.StatusConflict, "the source has not been delivered yet, and is pulled at the commit the discobox was created from; a branch applies only to a refresh")
+	}
+	if source.Checkout == nil || source.Checkout.Commit == nil {
+		return nil, apperrors.NewStatusError(http.StatusNotFound, "source has no remote to pull")
 	}
 	if sb.SourceDeliveries[slug].Status != sourcecache.NeedsCredential {
-		return nil, apperrors.NewStatusError(409, "source is not awaiting a Git credential")
+		return nil, apperrors.NewStatusError(http.StatusConflict, "source is not awaiting a Git credential")
 	}
 	branch := "main"
 	if source.Checkout.RefType != nil && *source.Checkout.RefType == "branch" && source.Checkout.RefName != nil && *source.Checkout.RefName != "" {
 		branch = *source.Checkout.RefName
 	}
-	credential := &sourcecache.Credential{Username: input.Username.Or(""), Password: input.Password.Or("")}
-	secretID := ""
-	if secretRef != "" {
-		if s.secrets == nil {
-			return nil, apperrors.NewStatusError(http.StatusServiceUnavailable, "secrets are not available to pull with")
-		}
-		token, id, err := s.secrets.ResolveSecretForPull(ctx, sb, secretRef, sourceRemote(source))
-		if err != nil {
-			return nil, err
-		}
-		// GitHub takes any username with a token; Forgejo and Gitea take this one.
-		credential, secretID = &sourcecache.Credential{Username: "x-access-token", Password: token}, id
-		slog.InfoContext(ctx, "pulling a source with a named secret", "projectId", projectID, "sandboxId", sandboxID, "source", slug, "secretId", secretID, "actor", principal.Actor())
-	}
-	request := sourcecache.PullRequest{Key: *source.CacheKey, Remote: sourceRemote(source), SandboxID: sandboxID, Slug: slug, Commit: *source.Checkout.Commit, Branch: branch, Credential: credential}
+	request := sourcecache.PullRequest{Key: *source.CacheKey, Remote: sourceRemote(source), SandboxID: sb.ID, Slug: slug, Commit: *source.Checkout.Commit, Branch: branch, Credential: credential}
 	if source.Workspace != nil && source.Workspace.SnapshotRef != nil {
 		request.Snapshot = *source.Workspace.SnapshotRef != ""
 	}
@@ -91,14 +117,45 @@ func (s *Service) PullSandboxSource(ctx context.Context, projectID, sandboxID, s
 		return nil, err
 	}
 	if result.Status == sourcecache.NeedsCredential {
-		if secretID != "" {
-			slog.WarnContext(ctx, "the remote refused a named secret", "projectId", projectID, "sandboxId", sandboxID, "source", slug, "secretId", secretID)
-			return nil, apperrors.NewStatusError(401, "the remote refused secret "+secretRef)
+		if secret := strings.TrimSpace(input.Secret.Or("")); secret != "" {
+			slog.WarnContext(ctx, "the remote refused a named secret", "projectId", sb.ProjectID, "sandboxId", sb.ID, "source", slug, "secret", secret)
+			return nil, apperrors.NewStatusError(http.StatusUnauthorized, "the remote refused secret "+secret)
 		}
-		return nil, apperrors.NewStatusError(401, "Git credential refused")
+		return nil, apperrors.NewStatusError(http.StatusUnauthorized, "Git credential refused")
 	}
 	if result.Status != sourcecache.Delivered {
-		return nil, apperrors.NewStatusError(409, "pool could not pull the checkout commit; deliver it by push")
+		return nil, apperrors.NewStatusError(http.StatusConflict, "pool could not pull the checkout commit; deliver it by push")
 	}
-	return s.CompleteSandboxSourcePush(ctx, projectID, sandboxID, services.CompleteSandboxSourcePushBody{Sources: map[string]string{slug: *source.Checkout.Commit}})
+	return s.CompleteSandboxSourcePush(ctx, sb.ProjectID, sb.ID, services.CompleteSandboxSourcePushBody{Sources: map[string]string{slug: *source.Checkout.Commit}})
+}
+
+// refreshSandboxSource has the pool refresh a delivered remote source's
+// namespace from its remote. A refusal for want of a credential is an answer
+// (needs_credential), not an error: it is what an anonymous refresh of a
+// private remote expects to hear, and what tells the client to apply its
+// credential policy.
+func (s *Service) refreshSandboxSource(ctx context.Context, sb *model.Sandbox, source *model.GitSource, slug, branch string, credential *sourcecache.Credential) (*sourcecache.Refresh, error) {
+	switch {
+	case source.LocalDirectory != nil && strings.TrimSpace(*source.LocalDirectory) != "":
+		return nil, apperrors.NewStatusError(http.StatusConflict, "the source came from a directory on a client's machine, so it is not refreshed from its remote; push its commits instead")
+	case source.Delivery != model.GitSourceDeliveryCache:
+		return nil, apperrors.NewStatusError(http.StatusConflict, "the source was delivered before pools cached Git, so the discobox fetches its remote itself")
+	case sb.DesiredState == model.DesiredStateArchived:
+		return nil, apperrors.NewStatusError(http.StatusConflict, "sandbox is archived; unarchive it first")
+	}
+	provider, err := s.sandboxProviders.ResolveForSandbox(ctx, sb)
+	if err != nil {
+		return nil, err
+	}
+	result, err := provider.RefreshSource(ctx, sandboxRefFromSandbox(sb), sourcecache.RefreshRequest{Key: *source.CacheKey, Remote: sourceRemote(source), SandboxID: sb.ID, Slug: slug, Branch: branch, Credential: credential})
+	if errors.Is(err, sandbox.ErrPoolAgentUnsupported) {
+		// Such a pool has no refresh route. It is refused with that reason
+		// rather than answered unreachable, which would send the client to
+		// fetch on its own machine with nothing to say why.
+		return nil, apperrors.NewStatusError(http.StatusConflict, "the discobox's pool is too old to refresh a source; upgrade the pool")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
 }

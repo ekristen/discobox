@@ -49,6 +49,9 @@
             "host": "api.anthropic.com",
             "paths": [
               "/v1/messages"
+            ],
+            "statuses": [
+              403
             ]
           }
         ],
@@ -70,6 +73,9 @@
             "host": "api.anthropic.com",
             "paths": [
               "/v1/messages"
+            ],
+            "statuses": [
+              403
             ]
           }
         ],
@@ -191,6 +197,44 @@
             "hasCompletedOnboarding": "boolean"
           }
         }
+      ]
+    },
+    "hooks": {
+      "provider": "claude-code",
+      "events": [
+        "SessionStart",
+        "Setup",
+        "InstructionsLoaded",
+        "UserPromptSubmit",
+        "UserPromptExpansion",
+        "MessageDisplay",
+        "PreToolUse",
+        "PermissionRequest",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "PostToolBatch",
+        "PermissionDenied",
+        "Notification",
+        "SubagentStart",
+        "SubagentStop",
+        "TaskCreated",
+        "TaskCompleted",
+        "Stop",
+        "StopFailure",
+        "TeammateIdle",
+        "ConfigChange",
+        "CwdChanged",
+        "DirectoryAdded",
+        "FileChanged",
+        "WorktreeCreate",
+        "WorktreeRemove",
+        "PreCompact",
+        "PostCompact",
+        "PreModelSwitch",
+        "PostModelSwitch",
+        "SessionEnd",
+        "Elicitation",
+        "ElicitationResult"
       ]
     }
   }

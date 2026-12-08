@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func TestResolverApproved(t *testing.T) {
 		// Spelled as the server's resolve-sandbox-secret answer spells it, not
 		// with this package's own struct, so a wrong field name shows here.
 		exp := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
-		_, _ = w.Write([]byte(`{"status":"approved","value":"real-secret","expiresAt":"` + exp + `","secretId":"sec_1","reportScope":[{"host":"api.example.com","paths":["/v1/messages"]}]}`))
+		_, _ = w.Write([]byte(`{"status":"approved","value":"real-secret","expiresAt":"` + exp + `","secretId":"sec_1","reportScope":[{"host":"api.example.com","paths":["/v1/messages"],"statuses":[403]}]}`))
 	}))
 	defer srv.Close()
 
@@ -82,6 +83,10 @@ func TestResolverApproved(t *testing.T) {
 	// reports to (ADR 26-10-13-595).
 	if !res.ReportScope.Covers("api.example.com", "/v1/messages/count_tokens") || res.ReportScope.Covers("api.example.com", "/v1/code/runners") {
 		t.Fatalf("report scope = %#v, want /v1/messages on api.example.com and nothing else", res.ReportScope)
+	}
+	// And the statuses besides 401 that refuse it there (ADR 26-12-01-379).
+	if got := res.ReportScope.Statuses("api.example.com", "/v1/messages"); !slices.Equal(got, []int{403}) {
+		t.Fatalf("refusing statuses = %v, want [403]", got)
 	}
 	// The secret the value is, which the proxy records on the request
 	// (ADR 26-10-01-240).
@@ -942,5 +947,24 @@ func TestSecretsFileKeepsWebSocketRoutesFromAnOlderReader(t *testing.T) {
 	got := doc.Routes["sb-1"]["SENT"]
 	if len(got) != 1 || len(got[0].Lists[0]) != 2 || got[0].Lists[0][1].WebSocket == nil || string(got[0].Lists[0][1].WebSocket.Places[0].When["op"]) != "2" {
 		t.Fatalf("read back %+v, want the WebSocket route in its grant and list", got)
+	}
+}
+
+// A sandbox whose policy is already gone (an archive removed it) needs no write
+// to remove again: a delete on a pool whose proxy directory cannot be written
+// must not fail on rewriting a file it would leave unchanged.
+func TestRemoveSandboxPolicyAlreadyGoneWritesNothing(t *testing.T) {
+	root := withTestRoot(t)
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"SENT-C"}, nil, nil, nil); err != nil {
+		t.Fatalf("upsert sb-2: %v", err)
+	}
+	dir := root.ProxyPool(testProjectID, testPoolID)
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+	if err := RemoveSandboxPolicy(root, testProjectID, testPoolID, "sb-1"); err != nil {
+		t.Fatalf("remove a sandbox with no policy on an unwritable proxy directory: %v", err)
 	}
 }

@@ -254,7 +254,9 @@ type Await struct {
 	// Program is the program statuses to end on, matched against the
 	// effective status (ADR 26-10-16-424 §3) after a report past Since.
 	Program []ProgramMatch
-	// Done ends the wait as an exit when it closes; nil waits on no exit.
+	// Done ends the wait as an exit when it closes, whatever else it waits
+	// for: a terminal whose program has exited neither goes quiet nor reports
+	// again in any way that answers a wait. Nil waits on no exit.
 	Done <-chan struct{}
 }
 
@@ -266,7 +268,9 @@ type AwaitResult struct {
 }
 
 // Await blocks until one of what w names holds, done closes, or ctx ends,
-// and says which (ADR 0137 §3, ADR 26-11-04-204 §§4-5).
+// and says which (ADR 0137 §3, ADR 26-11-04-204 §§4-5). Done closed is
+// answered ahead of quiet, so a terminal that has exited never reads as one
+// gone quiet.
 //
 // Quiet starts no earlier than w.Since, or the call when it is zero: output
 // from before it says nothing about whether the program has answered what it
@@ -275,7 +279,8 @@ type AwaitResult struct {
 //
 // Every report arrives as output, which wakes this: Observe signals under the
 // lock it feeds the emulator under, so the status read after the wake has the
-// report in it.
+// report in it. A foreground job can leave without writing anything, so a
+// suppressed quiet wait also checks periodically for that job to leave.
 func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
 	since := w.Since
 	if since.IsZero() {
@@ -294,10 +299,17 @@ func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
 			}
 		}
 		var held *programstatus.Status
-		if len(w.Program) > 0 && r.screen != nil {
+		quiet := w.Quiet
+		if (quiet > 0 || len(w.Program) > 0) && r.screen != nil {
 			r.runScreenLocked(func(screen *screenBuffer) {
 				status, ok := screen.programStatusNow()
-				if !ok || !status.ReportedAt.After(since) {
+				if !ok {
+					return
+				}
+				if status.State == programstatus.Working || status.State == programstatus.Blocked {
+					quiet = 0
+				}
+				if !status.ReportedAt.After(since) {
 					return
 				}
 				for _, match := range w.Program {
@@ -308,16 +320,23 @@ func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
 				}
 			})
 		}
+		remaining := time.Until(last.Add(quiet))
 		r.mu.Unlock()
 		if held != nil {
 			return AwaitResult{Reason: WaitProgram, Program: held}
+		}
+		select {
+		case <-w.Done:
+			return AwaitResult{Reason: WaitExit}
+		default:
 		}
 
 		var timer *time.Timer
 		var quietTimer <-chan time.Time
 		if w.Quiet > 0 {
-			remaining := time.Until(last.Add(w.Quiet))
-			if remaining <= 0 {
+			if quiet == 0 {
+				remaining = time.Second
+			} else if remaining <= 0 {
 				return AwaitResult{Reason: WaitQuiet}
 			}
 			timer = time.NewTimer(remaining)
@@ -330,7 +349,7 @@ func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
 		case <-ctx.Done():
 			reason = WaitTimeout
 		case <-quietTimer:
-			reason = WaitQuiet
+			// Recheck the latest output and report under the lock.
 		case <-signal:
 		}
 		if timer != nil {

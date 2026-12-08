@@ -20,7 +20,7 @@ func TestReconcileSandboxNoCapacityFailsFast(t *testing.T) {
 	ctx := context.Background()
 	appStore := newExecutorTestStore(t)
 
-	provider := &model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1", Type: "digitalocean", Name: "do"}
+	provider := &model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1", Type: "docker", Name: "docker"}
 	if err := appStore.CreateSandboxProviderInstance(ctx, provider); err != nil {
 		t.Fatalf("create provider: %v", err)
 	}
@@ -503,6 +503,14 @@ func (p *missingRuntimeProvider) PullSource(context.Context, sandboxes.SandboxRe
 	panic("unexpected source pull")
 }
 
+func (p *missingRuntimeProvider) RefreshSource(context.Context, sandboxes.SandboxRef, sourcecache.RefreshRequest) (sourcecache.Refresh, error) {
+	panic("unexpected source refresh")
+}
+
 func (p failingSandboxProvider) PullSource(context.Context, sandboxes.SandboxRef, sourcecache.PullRequest) (sourcecache.Delivery, error) {
 	panic("unexpected source pull")
+}
+
+func (p failingSandboxProvider) RefreshSource(context.Context, sandboxes.SandboxRef, sourcecache.RefreshRequest) (sourcecache.Refresh, error) {
+	panic("unexpected source refresh")
 }

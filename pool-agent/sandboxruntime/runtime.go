@@ -146,15 +146,27 @@ var (
 
 // PowerDownReason is why the control plane is powering a sandbox down: it
 // reported itself idle, it asked to sleep (ADR 26-10-16-337 §5), or its
-// primary terminal's shell exited (ADR 26-11-16-372 §2). Only sleep may
-// freeze; every other reason stops.
+// primary terminal's shell exited (ADR 26-11-16-372 §2), or it was idle while
+// waiting on a person (ADR 26-12-02-054). Only sleep and blocked may freeze
+// (Freezes); every other reason stops.
 type PowerDownReason string
 
 const (
 	PowerDownIdle  PowerDownReason = "idle"
 	PowerDownSleep PowerDownReason = "sleep"
 	PowerDownExit  PowerDownReason = "exit"
+	// PowerDownBlocked is idle while waiting on a person: frozen where the
+	// runtime can, as a sleep is, so the wait carries on when the answer
+	// thaws it (ADR 26-12-02-054 §3).
+	PowerDownBlocked PowerDownReason = "blocked"
 )
+
+// Freezes reports whether a runtime that can freeze freezes for the reason
+// rather than stopping: a sleep keeps what the agent asked to keep, and a
+// blocked sandbox keeps the wait the answer comes back to.
+func (r PowerDownReason) Freezes() bool {
+	return r == PowerDownSleep || r == PowerDownBlocked
+}
 
 // Wake is a sandbox's earliest pending wake, as its confirmation of a
 // power-down carried it; zero when it has none.
@@ -575,7 +587,7 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 	// (ADR 0021 §3). Taking the same per-sandbox lock is what stops an auto-start
 	// (ADR 0017 §12) from racing the replacement — starting the container being
 	// removed, or finding none at all.
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "create")
 	if err != nil {
 		return nil, err
 	}
@@ -625,7 +637,6 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 			// after the container was created and parked. This create is that
 			// resume, so settle those sources rather than returning a sandbox
 			// whose workspace is still empty.
-			r.publishSandboxPhase(ctx, sandboxID, PhaseMaterializingSource)
 			rebuild, err := r.settleSources(ctx, existing, req)
 			if err != nil {
 				return nil, err
@@ -667,7 +678,7 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 				if err := r.stopLocked(ctx, sandboxID); err != nil {
 					return nil, err
 				}
-				if err := r.startLocked(ctx, sandboxID); err != nil {
+				if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
 					return nil, err
 				}
 				return r.observedSandbox(ctx, sandboxID)
@@ -771,8 +782,7 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 			// Stop it the way a stop would, so the sandbox-agent tears its execs
 			// down and flushes their logs instead of being killed outright.
 			r.publishSandboxState(ctx, sandboxID, StateStopping)
-			timeout := sandboxStopTimeoutSeconds
-			if _, err := r.client.ContainerStop(ctx, replaced.ID, client.ContainerStopOptions{Timeout: &timeout}); err != nil && !cerrdefs.IsNotFound(err) {
+			if err := r.stopContainer(ctx, sandboxID, replaced.ID); err != nil && !cerrdefs.IsNotFound(err) {
 				return nil, false, fmt.Errorf("stop sandbox container for a spec change: %w", err)
 			}
 		}
@@ -885,7 +895,7 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 	// sandbox agent's own boot, which reports on no channel this one owns
 	// (ADR 0060).
 	r.publishSandboxPhase(ctx, sandboxID, PhaseWaitingForAgent)
-	if err := r.finishBoot(ctx, sandboxID, boot); err != nil {
+	if err := r.finishBoot(ctx, sandboxID, boot, time.Time{}); err != nil {
 		return nil, false, err
 	}
 	// The sandbox clones its sources now that its agent has the document
@@ -895,7 +905,6 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 	if err != nil {
 		return nil, false, err
 	}
-	r.publishSandboxPhase(ctx, sandboxID, PhaseMaterializingSource)
 	rebuild, err := r.settleSources(ctx, sb, req)
 	if err != nil || rebuild {
 		return sb, rebuild, err
@@ -949,6 +958,10 @@ func (r *sandboxCore) stageSandbox(ctx context.Context, sandboxID string, req *w
 	// with where its origin is, which the sandbox clones it from; it stays
 	// undelivered until settling has read its project layer.
 	secretEnv, _ := req.SecretEnv.Get()
+	secretMetadata, _ := req.SecretMetadata.Get()
+	if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
+		return nil, err
+	}
 	if err := r.recordRuntimeConfig(sandboxID, func(doc *sandboxconfig.RuntimeConfig) {
 		doc.SecretEnv = cloneStringMap(secretEnv)
 		doc.Sources = r.runtimeSources(sandboxID, sandboxSources(r.paths, req), doc.Sources)
@@ -1538,7 +1551,10 @@ func buildSandboxDocument(paths sandboxpath.Paths, projectID, sandboxID, poolID,
 				UpstreamURL:   strings.TrimSpace(optString(source.git.UpstreamUrl)),
 				DefaultBranch: strings.TrimSpace(optString(source.git.DefaultBranch)),
 				PoolRemote:    sourcePoolRemote(source.git),
-				Workspace:     sourceWorkspace(source.git),
+				// A remote URL's submodules are never delivered, and the
+				// sandbox says so of each (ADR 26-12-01-215 §5).
+				RemoteURLSource: gitSourceIsRemoteURL(source.git),
+				Workspace:       sourceWorkspace(source.git),
 				// The client still owes this one: the sandbox holds its harness
 				// launch until the delivery lands and this pool agent reports
 				// the sandbox settled.
@@ -1843,7 +1859,12 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 			// Newly bound secrets, or a rotated sentinel, reach the sandbox in
 			// its runtime-config document: delivered now to a sandbox that is
 			// up, and at its next start to one that is not.
-			if err := r.updateSandboxSecretEnv(ctx, sandboxID, cloneStringMap(secretEnv)); err != nil {
+			// Left out, it is kept: a control plane from before it sends none.
+			secretMetadata, sent := req.SecretMetadata.Get()
+			if !sent {
+				secretMetadata = nil
+			}
+			if err := r.updateSandboxSecretEnv(ctx, sandboxID, cloneStringMap(secretEnv), secretMetadata, sent); err != nil {
 				return nil, err
 			}
 		}
@@ -1852,15 +1873,16 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 }
 
 // updateSandboxSecretEnv replaces the sandbox's secret environment in its
-// runtime-config document and delivers it when the sandbox is running.
+// runtime-config document, and the secret metadata the document carries for
+// an agent that takes it, and delivers it when the sandbox is running.
 //
 // It holds the sandbox's power lock, so it is ordered against a delete or an
 // archive rather than racing it, and a boot that a start under way began has
 // already delivered by the time it runs. A sandbox with no container — archived,
 // or between containers — is left alone: the create that gives it one sends its
 // whole secret set.
-func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID string, secretEnv map[string]string) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID string, secretEnv map[string]string, secretMetadata map[string]workerapimodel.SecretMetadata, metadataSent bool) error {
+	unlock, err := r.lockPower(ctx, sandboxID, "secret update")
 	if err != nil {
 		return err
 	}
@@ -1876,6 +1898,11 @@ func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID stri
 	if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
 		return err
 	}
+	if metadataSent {
+		if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
+			return err
+		}
+	}
 	if sb.Status != StatusRunning {
 		// The next start delivers what is recorded.
 		return r.recordRuntimeConfig(sandboxID, set)
@@ -1888,7 +1915,7 @@ func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID stri
 // reads from elsewhere — the raw secrets SecretsFile holds — reaches the
 // sandbox. It holds the power lock as updateSandboxSecretEnv does.
 func (r *sandboxCore) redeliverRuntimeConfig(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "runtime-config delivery")
 	if err != nil {
 		return err
 	}
@@ -1992,7 +2019,7 @@ func (r *sandboxCore) readFileSecretsRecord(sandboxID string) (fileSecretsRecord
 // policy (ADR 26-10-01-032 §5, ADR 26-10-16-470 §5), and a push that raced a
 // delete must not leave an entry nothing would ever remove.
 func (r *sandboxCore) updateSandboxProxyPolicy(ctx context.Context, sandboxID string, write func() error) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "proxy policy update")
 	if err != nil {
 		return err
 	}
@@ -2067,7 +2094,7 @@ func (r *DockerSandboxRuntime) reapSandbox(ctx context.Context, sandboxID string
 }
 
 func (r *DockerSandboxRuntime) removeSandbox(ctx context.Context, sandboxID string, purge bool) (resultErr error) {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "removal")
 	if err != nil {
 		return err
 	}
@@ -2274,7 +2301,7 @@ func (r *sandboxCore) reconcileSandboxMaterial(ctx context.Context, logger *slog
 // reapSandboxMaterial removes one orphan candidate's proxy material and policy
 // when nothing holds its lock and it still has no container.
 func (r *sandboxCore) reapSandboxMaterial(ctx context.Context, logger *slog.Logger, sandboxID string) {
-	unlock, locked, err := r.tryLockPower(sandboxID)
+	unlock, locked, err := r.tryLockPower(sandboxID, "material reap")
 	if err != nil {
 		logger.Warn("lock a sandbox before reaping its proxy material", "sandboxID", sandboxID, "error", err)
 		return
@@ -3516,7 +3543,7 @@ func (r *MemorySandboxRuntime) SuspendSandbox(ctx context.Context, sandboxID str
 }
 
 // PowerDownSandbox powers down a running memory sandbox: there is no agent to
-// confirm with, so it confirms itself, and has no wake. A sleep suspends it,
+// confirm with, so it confirms itself, and has no wake. A sleep or blocked suspends it,
 // as the Docker runtime's does; an idle stops it.
 func (r *MemorySandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID string, reason PowerDownReason) (Wake, error) {
 	r.mu.Lock()
@@ -3529,7 +3556,7 @@ func (r *MemorySandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID s
 	if !running {
 		return Wake{}, ErrPowerDownRefused
 	}
-	if reason == PowerDownSleep {
+	if reason.Freezes() {
 		return Wake{}, r.SuspendSandbox(ctx, sandboxID, nil)
 	}
 	return Wake{}, r.StopSandbox(ctx, sandboxID, nil)
@@ -4128,6 +4155,23 @@ func firstGitBranch(ctx context.Context, repo string, uid, gid int) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// gitSourceIsRemoteURL reports whether a source names a remote and no
+// directory on any client's machine. The control plane forwards a
+// cache-delivered source's directory whenever it has one, and a remote-URL
+// one's URL only as its upstreamUrl, so in the cache a source with no
+// directory is a remote URL; a source the sandbox clones itself is one when it
+// names a URL to clone.
+func gitSourceIsRemoteURL(source workerapimodel.GitSource) bool {
+	if strings.TrimSpace(optString(source.LocalDirectory)) != "" {
+		return false
+	}
+	if gitSourceCacheKey(source) != "" {
+		return true
+	}
+	_, ok := source.URL.Get()
+	return ok
 }
 
 // gitSourceClientDelivers reports whether a client delivers this source,

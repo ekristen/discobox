@@ -27,6 +27,8 @@ import (
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolassets"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
+	"github.com/discobox-ai/discobox/pkg/pprofserve"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/pool-agent/assetcache"
 	"github.com/discobox-ai/discobox/pool-agent/buildkitagent"
@@ -104,7 +106,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if err := proxyagent.WriteUnitEnvironment(root, bootstrap.HostMountPrefix, bootstrap.ControlPlaneURL, bootstrap.ProjectID, bootstrap.PoolID, hop.tunnelURL); err != nil {
+	if err := proxyagent.WriteUnitEnvironment(root, bootstrap.HostMountPrefix, bootstrap.ControlPlaneURL, bootstrap.ProjectID, bootstrap.PoolID, hop.tunnelURL, bootstrap.Profiling); err != nil {
 		return err
 	}
 	bundle, err := proxyagent.PrepareBundle(root, bootstrap.ProjectID, bootstrap.PoolID)
@@ -230,6 +232,16 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	defer func() { _ = active.Release() }()
+	// The agent's own profiling listener, on a pool that asked for one (ADR
+	// 26-11-24-418 §2), held by the active agent alone: its address and token
+	// file are fixed, so an agent taking over binds them only once this one
+	// has let go, which it does before it lets go of the active lock (ADR
+	// 26-11-26-536 §3: a draining agent accepts nothing new).
+	_, stopPprof, err := pprofserve.Start(ctx, agentPprofConfig(root, bootstrap))
+	if err != nil {
+		return err
+	}
+	defer stopPprof()
 
 	if channel != nil {
 		serveControlPlaneSocket(ctx, logger, channel, channelListener)
@@ -245,6 +257,9 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 			if channelListener != nil {
 				_ = channelListener.Close()
 			}
+			// Its profiling listener and token go before the active lock,
+			// so the agent taking over can bind them.
+			stopPprof()
 			// The draining mark (drain) is held until this process exits,
 			// from before the agent taking over can accept: it sweeps
 			// nothing this one still holds until then (sweepsAfterDrain).
@@ -271,6 +286,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	// its driver's.
 	status := dockerPoolStatus()
 	var machines *engine.Engine
+	var sandboxEdge *poolEdge
 	if runtimeKind == RuntimeMachine {
 		if machines, err = openMachineEngine(root, bootstrap, poolbundle.ProvisioningKeyFile, sentinel); err != nil {
 			return err
@@ -287,6 +303,10 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 			return err
 		}
 		status = machinePoolStatus(bootstrap.Driver, capabilities, fencing, hop.form, bootstrap.HostedMaxMachines())
+		if sandboxEdge = sandboxPoolEdge(hop, capabilities); sandboxEdge != nil {
+			status.sandboxEdge = sandboxEdge
+			go sandboxEdge.watch(loops)
+		}
 	}
 
 	// A first report the control plane refuses is a pool whose key it does
@@ -305,7 +325,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 				return err
 			}
 		}
-		if err := startStatusReporter(loops, logger, root, bootstrap, identity, client, status, statusReportInterval); err != nil {
+		if err := startStatusReporter(loops, logger, root, bootstrap, identity, client, status, filesystemUsage, statusReportInterval); err != nil {
 			return err
 		}
 		startResolveTokenRefresher(loops, logger, root, bootstrap, identity)
@@ -344,7 +364,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	}
 	var runtime sandboxruntime.Runtime
 	if machines != nil {
-		if runtime, err = newMachineSandboxRuntime(root, bootstrap, hop, machines, identity.PrivateKey, assets, client, audit); err != nil {
+		if runtime, err = newMachineSandboxRuntime(root, bootstrap, hop, machines, sandboxEdge, identity.PrivateKey, assets, client, audit); err != nil {
 			return err
 		}
 	} else {
@@ -438,6 +458,10 @@ type poolStatus struct {
 	// sandboxes are containers on this host. A machine pool's run on its
 	// driver, and reports none of the pool machine's.
 	hostCapacity bool
+	// sandboxEdge is the edge a machine pool's sandboxes are handed a
+	// credential for, whose verdict each report carries as its sandboxEdge
+	// condition (ADR 26-12-01-339 §4); nil on any other pool.
+	sandboxEdge *poolEdge
 }
 
 // dockerPoolStatus is a Docker pool's: its sandboxes are containers on the
@@ -461,10 +485,21 @@ func dockerPoolStatus() poolStatus {
 // pool's last-seen timestamp fresh enough to distinguish a live pool from an
 // agent that died.
 //
-// Capacity is measured per report rather than captured at boot, so the
-// control plane schedules against current free space rather than whatever was
-// free when the pool started.
-func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap Bootstrap, identity *Identity, client StatusClient, status poolStatus, interval time.Duration) error {
+// Capacity is measured per report rather than captured at boot, so what the
+// control plane shows is current free space rather than whatever was free when
+// the pool started. Nothing places against it (ADR 0029 §2).
+//
+// What the agent checks of its own host is reported as typed health
+// conditions (ADR 26-11-26-003), each with its own status and message, and
+// the pool's schedulable flag is derived from them here, never on the
+// server. Two are checked on every report: the host can write its disk
+// (`host`; ADR 26-12-01-798 §4), and its disk is not nearly full (`disk`,
+// measureDisk: statfs in production). A host that cannot write has failed:
+// the pool is unschedulable and degraded, and the server repairs it. A
+// nearly full disk holds the pool: unschedulable until space is freed, and
+// not degraded, since nothing is broken. Either way the pool stays ready, so
+// the boxes already on it can still be reached.
+func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap Bootstrap, identity *Identity, client StatusClient, status poolStatus, measureDisk func(path string) (FilesystemUsage, bool), interval time.Duration) error {
 	conditions := map[string]any{
 		"agent": map[string]any{
 			"version": "dev",
@@ -478,21 +513,41 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 	// agent keeps its state and where its project's data is (ADR
 	// 26-12-01-798 §4).
 	host := newHostCheck(bootstrap.PoolID, root.Dir(), root.ProjectData(bootstrap.ProjectID))
+	// health keeps each condition's status across reports, so its since is
+	// when the status last changed and the log says when it changes rather
+	// than on every beat. Reports run one at a time.
+	health := healthTracker{logger: logger, poolID: bootstrap.PoolID}
 	// first marks the report sent at start, and only it (ADR 26-11-15-602
 	// §2): a first report that fails fails the start, so this process
 	// sends at most one that is accepted.
 	report := func(ctx context.Context, first bool) error {
-		// A host that cannot write its disk takes no new sandbox, and says
-		// why; the agent itself still answers, so it is ready. Checked
-		// before the report's own bound starts, which it does not share.
-		hostCondition, hostFailed := host.condition(time.Now())
-		if hostFailed {
-			logger.Warn("the pool's host cannot write its disk", "poolID", bootstrap.PoolID, "reason", hostCondition["reason"])
-		}
-		reported := maps.Clone(conditions)
-		reported["host"] = hostCondition
+		// Checked before the report's own bound starts, which the host
+		// check does not share.
+		now := time.Now()
+		hostCondition := host.condition(now)
 		ctx, cancel := context.WithTimeout(ctx, statusReportTimeout)
 		defer cancel()
+		// Stat this project's own data tree. Its parent belongs to the pool
+		// container's root filesystem and would report the wrong backing
+		// filesystem.
+		usage, measured := measureDisk(root.ProjectData(bootstrap.ProjectID))
+		// A pool whose capacity is its host's runs its boxes as containers
+		// here, so their trees are on this disk.
+		diskCondition, diskFigures := diskCondition(usage, measured, status.hostCapacity)
+		healthConditions := health.observe(now, hostCondition, diskCondition)
+		reported := maps.Clone(conditions)
+		if status.sandboxEdge != nil {
+			if edge := status.sandboxEdge.condition(); edge != nil {
+				reported["sandboxEdge"] = edge
+			}
+		}
+		if diskFigures != nil {
+			reported["disk"] = diskFigures
+		}
+		var freeBytes int64
+		if measured {
+			freeBytes = usage.FreeBytes
+		}
 		var cpus float64
 		var memory int64
 		if status.hostCapacity {
@@ -512,16 +567,20 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			PoolSyncListAge:      true,
 			SentinelWebSocket:    true,
 			SentinelFormPlaces:   true,
+			SecretMetadata:       true,
+			WakeStarts:           true,
 			FirstReport:          first,
 			Ready:                true,
-			Schedulable:          status.schedulable && !hostFailed,
-			Degraded:             hostFailed,
+			Schedulable:          status.schedulable && len(poolhealth.Unhealthy(healthConditions)) == 0,
+			Degraded:             !hostCondition.Healthy(),
+			HealthConditions:     healthConditions,
 			AvailableCPUVCPUs:    cpus,
 			AvailableMemoryBytes: memory,
-			// Stat this project's own data tree. Its parent belongs to the pool
-			// container's root filesystem and would report the wrong backing
-			// filesystem.
-			AvailableStorageBytes: poolFreeStorageBytes(root.ProjectData(bootstrap.ProjectID)),
+			// The space an unprivileged writer can still use, for display:
+			// nothing places against it (ADR 0029 §2), and the disk check
+			// above reads its own measurement. What the pool holds, broken
+			// down by sandbox, rides the resource report instead (ADR 0071).
+			AvailableStorageBytes: freeBytes,
 			Conditions:            reported,
 		})
 	}
@@ -688,6 +747,7 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 				ReportedAt:      batch.ReportedAt,
 				Complete:        batch.Complete,
 				States:          states,
+				Unread:          batch.Unread,
 			})
 		})
 		// Provisioning progress rides the same channel, reported by whoever is
@@ -818,7 +878,22 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 		Tunnels:               tunnels,
 		Drain:                 lifecycle.Drain,
 		StoppedAccepting:      lifecycle.StoppedAccepting,
+		Pprof:                 pprofTargets(root, bootstrap),
 	})
+}
+
+// pprofTargets is where each of the pool's processes serves its profiles, on
+// a pool with profiling on, for the relay; nothing on one with it off.
+func pprofTargets(root layout.Root, bootstrap Bootstrap) map[string]poolserver.PprofTarget {
+	if !bootstrap.Profiling {
+		return nil
+	}
+	targets := map[string]poolserver.PprofTarget{}
+	for _, process := range []string{proxyagent.PprofAgent, proxyagent.PprofProxy, proxyagent.PprofMediator} {
+		address, _ := proxyagent.PprofAddress(process)
+		targets[process] = poolserver.PprofTarget{Address: address, TokenFile: root.PoolPprofToken(bootstrap.ProjectID, bootstrap.PoolID, process)}
+	}
+	return targets
 }
 
 func serverRegistration(identity *Identity) *poolserver.Registration {
@@ -830,18 +905,6 @@ func serverRegistration(identity *Identity) *poolserver.Registration {
 
 func availableCPUVCPUs() float64 {
 	return float64(runtime.NumCPU())
-}
-
-// poolFreeStorageBytes is what the scheduler places against: the space an
-// unprivileged writer can still use on the filesystem behind a path. What the
-// pool actually holds, broken down by sandbox, rides the resource report
-// instead (ADR 0071 resource accounting) — this one number is a scheduling input, not accounting.
-func poolFreeStorageBytes(path string) int64 {
-	usage, ok := filesystemUsage(path)
-	if !ok {
-		return 0
-	}
-	return usage.FreeBytes
 }
 
 // totalMemoryBytes is how much memory the host has, which is what a usage
@@ -910,6 +973,17 @@ func RunBuildkitMediator(ctx context.Context, logger *slog.Logger) error {
 	if projectID == "" || poolID == "" {
 		return fmt.Errorf("mediator unit environment names no pool")
 	}
+	// The mediator's own profiling listener, which the agent's relay reaches
+	// it on (ADR 26-11-24-418 §§1–2).
+	pprofConfig, err := proxyagent.UnitPprofConfig(layout.Container(), projectID, poolID, proxyagent.PprofMediator, proxyagent.EnvMediatorPprofListen)
+	if err != nil {
+		return err
+	}
+	_, stopPprof, err := pprofserve.Start(ctx, pprofConfig)
+	if err != nil {
+		return err
+	}
+	defer stopPprof()
 	bundle, err := proxyagent.PrepareBundle(layout.Container(), projectID, poolID)
 	if err != nil {
 		return fmt.Errorf("prepare mediator certificates: %w", err)
@@ -1042,4 +1116,14 @@ func sandboxStartedFrom(from *sandboxruntime.StartedFrom) *SandboxStartedFrom {
 	default:
 		return &SandboxStartedFrom{From: "snapshot", Snapshot: from.Snapshot}
 	}
+}
+
+// agentPprofConfig is the agent's own profiling listener: its fixed loopback
+// address on a pool with profiling on, and nothing otherwise.
+func agentPprofConfig(root layout.Root, bootstrap Bootstrap) pprofserve.Config {
+	addr := ""
+	if bootstrap.Profiling {
+		addr = proxyagent.PprofAgentAddress
+	}
+	return proxyagent.PprofConfig(root, bootstrap.ProjectID, bootstrap.PoolID, proxyagent.PprofAgent, "profiling", addr)
 }

@@ -68,9 +68,76 @@ type SandboxEventData struct {
 	CreatedBySandboxID string `json:"createdBySandboxId,omitempty"`
 	ParentSandboxID    string `json:"parentSandboxId,omitempty"`
 	// PowerDownReason is why the sandbox is down when it powered itself down
-	// (Sandbox.CurrentPowerDown): idle, sleep or exit. Absent while it is up,
-	// and when it was stopped from outside or went down on its own.
-	PowerDownReason string `json:"powerDownReason,omitempty" enum:"idle,sleep,exit"`
+	// (Sandbox.CurrentPowerDown): idle, sleep, exit or blocked. Absent while
+	// it is up, and when it was stopped from outside or went down on its own.
+	PowerDownReason string `json:"powerDownReason,omitempty" enum:"idle,sleep,exit,blocked"`
+	// PoolRestart is the pool restart the sandbox is down from
+	// (Sandbox.CurrentPoolRestart, ADR 26-12-02-200 §3): absent while it is
+	// up, and once it is archived.
+	PoolRestart *SandboxPoolRestart `json:"poolRestart,omitempty"`
+	// OOMKill is the last out-of-memory kill in the sandbox's current or last
+	// boot (Sandbox.LastOOMKill). Unlike Program it is reported whether or
+	// not the sandbox is running: it is most needed on a box that went down
+	// because of it (ADR 26-12-01-242 §3).
+	OOMKill *SandboxOOMKill `json:"oomKill,omitempty"`
+	// Approvals are the requests waiting on a person that this sandbox filed,
+	// of every kind the approval inbox lists, sorted by ID (ADR 26-12-02-358
+	// §1): what raises the console's request band and its `!`.
+	Approvals []SandboxEventApproval `json:"approvals,omitempty"`
+	// Rejections are the refused credentials the console shows on this
+	// sandbox: its own, and those owned by the harness config it runs, sorted
+	// by secret, then host. A sandbox principal's stream leaves them out
+	// (§3).
+	Rejections []SandboxEventRejection `json:"rejections,omitempty"`
+	// HarnessChanges is the harness change the sandbox offers to save, from
+	// its posted agent status, present only while it is running (§1).
+	HarnessChanges *SandboxEventHarnessChanges `json:"harnessChanges,omitempty"`
+}
+
+// SandboxEventApproval names one pending approval request: the inbox holds
+// the rest of it.
+type SandboxEventApproval struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind" enum:"credential,trust,refresh,adoption,apiAccess"`
+}
+
+// Approval request kinds, as the approval inbox names them.
+const (
+	ApprovalKindCredential = "credential"
+	ApprovalKindTrust      = "trust"
+	ApprovalKindRefresh    = "refresh"
+	ApprovalKindAdoption   = "adoption"
+	ApprovalKindAPIAccess  = "apiAccess"
+)
+
+// ApprovalKinds is every approval request kind, as the inbox's
+// ApprovalRequestKind lists them (TestModelEnumsMatchAPISchema).
+var ApprovalKinds = []string{
+	ApprovalKindCredential, ApprovalKindTrust, ApprovalKindRefresh, ApprovalKindAdoption, ApprovalKindAPIAccess,
+}
+
+// SandboxEventRejection is one refusal by its occurrence: the secret, the
+// host and when it was first seen. Its last sighting is left out, so a
+// refusal seen again is not an event.
+type SandboxEventRejection struct {
+	SecretID        string    `json:"secretId"`
+	Host            string    `json:"host"`
+	FirstSeen       time.Time `json:"firstSeen"`
+	HarnessConfigID string    `json:"harnessConfigId,omitempty"`
+}
+
+// SandboxEventHarnessChanges is a harness change candidate the sandbox
+// offers. Whether it differs from the stored config is a read of the
+// sandbox's harness changes: only the sandbox holds its files.
+type SandboxEventHarnessChanges struct {
+	CandidateID string `json:"candidateId"`
+	State       string `json:"state" enum:"pending,saved-handoff-pending"`
+}
+
+// HarnessChangeOffered reports whether a posted harness config state is one
+// that offers a save.
+func HarnessChangeOffered(state string) bool {
+	return state == "pending" || state == "saved-handoff-pending"
 }
 
 // SandboxEventProgram is the part of the primary session's OSC 7501 status an
@@ -83,16 +150,32 @@ type SandboxEventProgram struct {
 
 // SameState reports whether two event data hold the same state, whenever each
 // was taken: every field but At is compared, a field added later included,
-// and no tags is the same as an empty set of them.
+// and no tags, approvals or rejections is the same as an empty set of them.
+// A rejection's first sighting is compared as an instant, since one read back
+// from JSON has lost its location.
 func (d SandboxEventData) SameState(other SandboxEventData) bool {
-	d.At, other.At = time.Time{}, time.Time{}
+	return reflect.DeepEqual(d.normalized(), other.normalized())
+}
+
+func (d SandboxEventData) normalized() SandboxEventData {
+	d.At = time.Time{}
 	if len(d.Tags) == 0 {
 		d.Tags = nil
 	}
-	if len(other.Tags) == 0 {
-		other.Tags = nil
+	if len(d.Approvals) == 0 {
+		d.Approvals = nil
 	}
-	return reflect.DeepEqual(d, other)
+	if len(d.Rejections) == 0 {
+		d.Rejections = nil
+	} else {
+		rejections := make([]SandboxEventRejection, len(d.Rejections))
+		for i, rejection := range d.Rejections {
+			rejection.FirstSeen = rejection.FirstSeen.UTC()
+			rejections[i] = rejection
+		}
+		d.Rejections = rejections
+	}
+	return d
 }
 
 // SandboxEventLogID is the one SandboxEventLog row.

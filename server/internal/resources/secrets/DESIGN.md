@@ -60,6 +60,12 @@ flowchart LR
   and the others stack on it. One beside a variable another secret delivers,
   or one whose binding hands over the value itself, which nothing stacks on,
   does not apply but stands (`EffectiveBindings.Unapplied`, listed with why).
+  So does a use, plain or added, in a variable the discobox runs on, stored
+  before such a variable was refused: it is never delivered, and a sentinel
+  row still held for one resolves nothing (`standingBinding`). Upgrading
+  marks the sentinel delivery of every present discobox holding such a row
+  (`database.markRuntimeEnvHolders`), so the row goes without a restart. A
+  delegation it carries still applies.
   A sentinel is then held to a grant for each, any one of which may allow a
   request (`store.SentinelGrants`, `secretroute.DecideGrants`): one binding's
   blocked routes never cut into another's, and an addition lapsing takes only
@@ -80,7 +86,11 @@ flowchart LR
   endpoint, under one live delegation; it cannot inspect or take over other
   bindings (ADR 26-11-04-389).
 - **Shaped for what it does** (`checkBindingShape`): a use names a variable
-  matching `services.EnvVarNamePattern`, a delegation alone names none, and an
+  matching `services.EnvVarNamePattern` and not one the discobox runs on
+  (`services.RefuseRuntimeEnvVar` over `sandboxconfig.RuntimeEnvVar`: `PATH`,
+  `HOME`, `LD_*`, the proxy variables and the like, #1545; a discobox's ask,
+  an inline create secret, an import and a harness's declared secret hold
+  it too), a delegation alone names none, and an
   addition is a use alone, on a sandbox, by sentinel, with or without expiry, however
   it is written. One plain use binding per target and variable, any number of
   additions beside it, one delegate binding per target and secret — unique
@@ -215,6 +225,17 @@ within the secret's limit); the value itself is the use part's alone. The
 request is `approved` when any part was, `denied` when none was, and records
 each part's outcome and binding. Every binding, its events, the holders' marks
 and the decision are one transaction (`commitApproval`).
+
+A denial may carry a message, the answerer's words to the box that asked
+([ADR 26-12-04-993](../../../../docs/adr/26-12-04-993-a-denial-carries-the-persons-message-to-the-box-that-asked.md)):
+the deny route's optional body. It is checked as plain text
+(`services.DenialMessage`: at most 4096 bytes, no control character but
+newline and tab, refused rather than stripped), stored on the request beside
+`DecidedBy`, and reported with a `denied` status on the protocol's poll, never
+with another. A trust request's denial carries one the same way, and records
+`DecidedBy`/`DecidedAt` on approve and deny alike; the sandbox service's
+adoption and API access requests store theirs (`sandboxes`). A request the
+system closes carries none.
 
 Approval scope (ADR 26-11-04-616) is per approved part: `routes` (default) keeps
 the ask or explicit route edits, `hosts` extracts only open requested host
@@ -599,8 +620,10 @@ A route's host is a pattern read by [`secretroute`](../../../../pkg/secretroute)
 (ADR 26-10-27-880 §4, ADR 26-10-27-939): an exact name covers itself alone,
 `*.suffix` the hosts strictly beneath the suffix, and `*` everything. Hosts are
 stored lowercased with no port and no trailing dot (`hostscope.Normalize`), the
-form the proxy reports, so `h.` is matched as h. A route stored before patterns, whose host covered the hosts beneath
-it, was converted by the upgrade without widening (`database`'s
+form the proxy reports, so `h.` is matched as h, and an IP literal in its
+canonical form, so `::ffff:192.0.2.1`, `3221225985` and `64:ff9b::c000:201`
+are matched as 192.0.2.1. A route stored before patterns, whose host covered
+the hosts beneath it, was converted by the upgrade without widening (`database`'s
 `upgradeRouteShapes`).
 
 ## A refused credential is recorded, and only the unfixable kind
@@ -646,14 +669,23 @@ condemned.
 
 What is stored is live state, not history: one `SecretRejection` per secret and
 host, cleared when the value is replaced, when an `accepted` report retracts it,
-and when nothing has re-reported it for `rejectionStaleAfter` (30m, dropped on
-the read). That last one matters because a clearance can only come from the
+and when nothing has re-reported it for `rejectionStaleAfter` (30m). That one
+is swept as it falls due (`RejectionExpiryReconciler`, the
+`secretRejectionExpiry` reconcile resource), because sandbox events carry the
+refusals shown on each box and are followed with no console reading them
+([ADR 26-12-02-358](../../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md));
+the listing also drops a stale row on the read, so it never waits on the
+sweep. The expiry matters because a clearance can only come from the
 proxy process that reported the rejection: restart the pool agent, or delete the
 discobox that hit the failure, and a credential fixed upstream would otherwise
 keep a band nobody can dismiss.
 
-Two readers see the rows. The project's (`ListSecretRejections`) feeds the
-console and drops a stale row on the read. A sandbox's list of what it holds
+Three readers see the rows. The project's (`ListSecretRejections`) feeds the
+console and drops a stale row on the read. The sandbox events' projection
+shows each refusal on the boxes the console would, while their desired
+state is present (`store.loadSandboxAttention`). Which harness config owns a refused secret is
+derived once, in the store (`SecretHarnessOwners`), for the listing and the
+events alike. A sandbox's list of what it holds
 (`ListSandboxCredentials`) carries each standing rejection of a secret it
 holds at a host one of its grants may send it to (`secretroute.HostAllowed`
 over the grant's route lists), with host, reason and when, so `discobox-access
@@ -694,7 +726,10 @@ every path that would have to clear a stored copy belongs to the secret.
 A resolve answers with the rejection scope the sandbox's harness config
 declares for the variable the sentinel is bound to (`reportScope`,
 `SandboxSecretResolution.ReportScope`), and the pool's proxy reports nothing
-about a request outside it. It is read from the config on every resolve, never
+about a request outside it. Each rule carries the statuses besides 401 that its
+harness declared refuse the credential there (ADR 26-12-01-379), which the
+proxy reports as it does a 401 and which are judged as one: the report carries
+no status. It is read from the config on every resolve, never
 kept on the assignment or the secret, so a stored login gains a scope when its
 harness bundle does. Nothing here filters a report: one that arrives is judged
 as above.
@@ -719,7 +754,11 @@ an older provider table (`sk-ant-{alnum:5}-` before the kind marker was kept) is
 corrected without anybody replacing the value. A person may set a format instead
 (`format` on create and update, held by `secretformat.ParseChosen` to braces
 that pair and do not nest, known charsets, at least 64 random bits — two
-sentinels must never come out the same — and its length bound, when it is
+sentinels must never come out the same — and its length bound, and by
+`secretformat.CheckValue` to no text of eight bytes or more copied from the
+token past its prefix — a format is stored in the clear — checked against the
+token the update writes, or else the stored one, so every client is held to it
+and not only the console; all of it when it is
 written: a format stored under older rules keeps minting until somebody
 replaces it, and an update that does not name a format does not re-check it);
 `FormatSet` then keeps it through every write and the startup pass, and setting
@@ -737,6 +776,22 @@ rotating refresh token is spent once, persisted behind a `revision` guard so
 a concurrent rotation elsewhere wins rather than being clobbered, and the
 resolution's expiry is capped by the token's own so the proxy re-resolves as it
 ages out. See ADR 0011.
+
+**A refresh outlives its caller** (`renew`). It runs on a context detached
+from the resolve or report that started it (`context.WithoutCancel`), bounded
+by its own timeouts: `tokenRenewTimeout` for the request, `renewStoreTimeout`
+for the read before it and, separately, the write after. Callers wait on their
+own context and leave when it ends; the refresh carries on and stores the pair
+it rotated. A refresh token rotates on use, so a refresh the endpoint processed
+whose answer was dropped is a spent token kept, and presenting it again can
+have the session revoked (#2006). The refresh is the service's work, as
+`assets`' detached fetches are its: `Stop`, which the process's shutdown
+calls, refuses new ones and waits for those in flight without canceling them,
+since canceling one already sent is the same loss. A refresh sent whose answer
+was lost or unusable anyway (the endpoint's own timeout, a dropped connection,
+a `2xx` whose body broke off, did not parse, or carried no access token) is
+`unheardRenewal`: backed off like any refresh without a verdict, and
+logged as possibly having spent the refresh token.
 
 A failed refresh serves the token on hand, and the upstream decides whether it
 still works — except a token already past its stated expiry whose refresh got
@@ -763,26 +818,27 @@ revision and value generation before and after, its duration, and its
 `outcome`:
 
 - `rotated` (`INFO`), with whether the refresh token changed and whether the
-  pair was stored. A pair not stored is `WARN`, `stored: false`. After a
-  failed write (with `callerGone` when the caller went away first) the row
+  pair was stored. A failed write is `ERROR` with `stored: false`. The row
   keeps the refresh token this refresh spent, so the login's next refresh is
   refused. Lost to a renewal another process stored first
-  (`lostToConcurrentRenewal`), the row holds that process's new pair, which
+  (`WARN`, `stored: false`, `lostToConcurrentRenewal`), the row holds that process's new pair, which
   stands unless the endpoint revoked it for seeing one refresh token twice.
 - `refused` (`WARN`), with the status and the endpoint's OAuth `error` and
   `error_description`.
 - `no-verdict` (`WARN`): a `429`, a `5xx`, or a request that never reached the
   endpoint whole, with the backoff it started.
 - `unknown` (`WARN`): the request reached the endpoint and no usable answer
-  came back (a timeout, the caller gone, a `2xx` that is not a token). The
+  came back (a timeout, a dropped connection, a `2xx` that is not a token). The
   refresh token may be spent and its successor lost, so this is the line that
   explains a login refused right after. `refreshOAuthToken` tells it from
   `no-verdict` by whether the request was written (`httptrace`).
 
 `no-verdict` and `unknown` together are what ADR 26-12-01-840 calls no
-verdict: both back off, with the line carrying the `backoff`, unless the
-caller went away, and both answer an expired token's resolve with `503` as
-above. The split is only in what the line says about the refresh token.
+verdict: both back off, with the line carrying the `backoff`, and both answer
+an expired token's resolve with `503` as above. The split is only in what the
+line says about the refresh token. On these outcomes and failed writes,
+`callerGone` records whether the initiating caller stopped waiting. Backoff
+depends on the renewal's own failure.
 
 Refreshes skipped during a backoff log nothing. See ADR 26-12-01-840 §3.
 

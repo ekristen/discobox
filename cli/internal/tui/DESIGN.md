@@ -505,8 +505,17 @@ approve/deny card without reading secrets: child, requester, current parent,
 justification and the acquired capabilities. A child with wider egress shows
 only read authority, without promising write capabilities. Inbox rows, bands
 and error cards name adoption and its child, using its name or falling back to
-its ID. `DecideAdoptionRequest` answers on the request's server. Successful
-answers refresh the inbox; conflicts leave it available to deny.
+its ID. `ApproveAdoptionRequest` and `DenyAdoptionRequest` answer on the
+request's server. Successful answers refresh the inbox; conflicts leave it
+available to deny.
+
+Every approval card — credential, trust, adoption, API access — offers
+"Deny with message…" beside Deny (`offerDenyWithMessage`): it asks for the
+person's words to the box that asked (`askDenyMessage`), why and what to do
+instead, and denies with them; an empty one is asked for again, not sent. Deny
+itself sends none, so denying stays one choice. One `denyCredential` denies
+every kind, with or without a message
+([ADR 26-12-04-993](../../../docs/adr/26-12-04-993-a-denial-carries-the-persons-message-to-the-box-that-asked.md)).
 
 An agent inside a discobox can ask a person for a credential it was not
 provisioned with ([ADR 0031](../../../docs/adr/0031-agent-credentials-are-a-portable-protocol-with-ephemeral-sentinels.md)),
@@ -540,8 +549,8 @@ chosen; minutes to a day, not a binding's weeks and months), which the edit card
 changes for any token.
 
 **It is polled, not pushed.** The requests are read on the same 5s tick as the
-listing; there is no client-facing event stream to subscribe to
-([ADR 0061](../../../docs/adr/0061-the-client-facing-project-event-stream-is-removed.md)),
+listing; the sandbox event stream the listing follows does not carry them
+([ADR 26-12-03-793](../../../docs/adr/26-12-03-793-the-console-follows-the-sandbox-event-stream.md)),
 and an approval is answered on human time anyway. One read serves both the row
 and the workspace: `setCredentialRequests` indexes by discobox and stamps the
 count onto the rows, so the draw stays a pure function of what the list holds.
@@ -593,6 +602,7 @@ flowchart LR
   C -->|gh login| N
   C -->|Accept| D{Placement consent needed?}
   C -->|Deny| X((denied))
+  C -->|Deny with message…| M[Message to the box] --> X
   D -->|No| A((approved))
   D -->|Yes| P[Review new credential]
   P -->|Save routes and approve| A
@@ -716,6 +726,24 @@ exception bars has a second header rather than an exception. Work that is ready
 ahead of spawn gets no band: the header and the list already say `ready`, and the band
 is for something that needs somebody.
 
+The server's sandbox event stream carries what raises each of the three on a
+box (`approvals`, `rejections`, `harnessChanges`;
+[ADR 26-12-02-358](../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md)),
+so `discobox events` and anything watching it see a band come up without a
+console. The console itself still polls the inbox, the refusals and each
+box's harness changes; any rule for what raises a band changes on both sides.
+
+**The bell** (`bell.go`,
+[ADR 26-12-02-939](../../../docs/adr/26-12-02-939-discobox-notify-tells-the-host-when-a-box-waits-on-a-person.md)
+§4): a request or refusal new on a box the workspace is not showing rings
+the terminal bell, once per read however many boxes it found. What is new is
+`attention.Seen`, the rule `discobox notify` keeps: an occurrence never seen
+on that box. Nothing seen is forgotten while the window is open, so a beat
+where a server's inbox or listing did not answer rings nothing when it
+answers again. Nothing rings until the listing, the inbox and
+the refusals have each landed once: the window's first frame already shows
+what it opened on. A harness change rings nothing.
+
 **The refusal outranks the request** — which is the opposite of what it looks
 like it should be, since a request is a person being waited on right now. The
 two are usually the same event: the agent takes the 401, concludes it needs a
@@ -766,15 +794,15 @@ chip reading `click to ap…` is a button with a typo on it.
 **The refused credential's band** (`rejections.go`, ADR 0132) says which
 credential was refused and where, because that sentence is the one thing nobody
 inside a discobox can work out: from in there, a credential the upstream refuses
-looks exactly like Discobox failing to deliver one. Its call is the remedy that
-fits the credential. A harness's shared login is replaced the way it was made
-(ADR 26-11-02-152): the press says to sign in again in the box with the
-harness's own login and save the change, which replaces the refused login in
-place for every box on the harness (`signInAgainDialog`). Any other secret's
-value is replaced out here, from the same card the secrets screen opens, and
-its call says *on this machine*. The harness login's remedy names a fresh
-discobox, not the one the refusal showed in, and says that a save shares the
-box's settings files too. A refusal stays up over the harness-changes band
+looks exactly like Discobox failing to deliver one. Its call is the remedy, where
+there is one. A harness's shared login has none this window can start (ADR
+26-12-01-379 §5): its band is a warning with no call and is inert, the
+palette's remedy command is off with the reason, and the band names
+the dismiss key. The band and the refusal key advise signing in again in
+a new trusted discobox. A box can provoke the refusal and read a login typed there.
+The band drops this advice whole at narrow widths. Any other secret's value is
+replaced out here, from the same card the secrets screen opens, and its call
+says *on this machine*. A refusal stays up over the harness-changes band
 (`bannerWanted`): the refusal is the control plane's record and a pending
 change is the box's own report, which must not be able to take it down. The
 rejections it draws from are polled
@@ -847,11 +875,14 @@ that only answered on its text would be a bar that mostly does nothing. It owns
 the gesture rather than falling through to the chrome's selection: a bar you
 click must not also start a drag-select of its own text. The span and the kind
 go the moment the band does, so a stale hit test cannot act on something nobody
-is looking at.
+is looking at. A band with nothing to open — a harness's refused login — is
+recorded as **inert** (`bannerSpan.inert`): only its ✕ is a button, and the
+rest of it is text the selection can take, the refused host included.
 
 **A click opens what the band is about** (`pressBanner`): the credential
-dialog, the remedy for a refused credential, or the harness-changes review —
-the same place the band's leader key goes.
+dialog, the card for a refused secret, or the harness-changes review — the
+same place the band's leader key goes. An inert band is not pressed, and the
+key it names is the dismiss.
 
 Because the bands take their rows from the panes rather than adding them to the
 frame, the panes are re-laid out when one appears or goes — and the geometry is
@@ -997,7 +1028,8 @@ every report implies a running box, and a failed agent is `failed` rather
 than the box's own `error`. The status is the client's reading of the
 listing's agent status (`cli.sandboxProgramStatus`): the primary session's,
 made displayable, and none for a box that is not running, whose row keeps the
-last status it posted.
+last status it posted. A box tagged `needs-input` or `blocked` whose program
+ended its turn is posted blocked (ADR 26-12-04-064), so its glyph is `◆`.
 
 The window also speaks it to the terminal it runs in (`programstatus.go`, §6):
 once that terminal answers the probe `Init` sends, the status of the box the
@@ -1020,8 +1052,11 @@ than the poll, which lags nothing; a poll observed since then wins, since it
 carries the shim's lifetime rules — a record dropped because its process left
 the foreground — that the pane cannot keep. A repaint on attach carries no
 report, so until the pane hears one the poll stands in, and an OSC 133 `A`
-prompt or the session ending drops what the stream said. The
-record is re-encoded from the parsed fields, never relayed as bytes. The
+prompt or the session ending drops what the stream said. The stream takes
+the box's waiting tags as the poll does (`sandboxmeta.AgentStatus`), so a
+waiting box does not flip back to idle when its stream is newer. The
+record is re-encoded from the parsed fields, never relayed as bytes, and a
+waiting tag's kind is not the protocol's, so it is sent as plain `blocked`. The
 window clears it once the program has ended (`clearProgramStatus`, from
 `Run`), since Bubble Tea resets only what it set itself, and `termguard`
 clears it after a crash.
@@ -1293,7 +1328,9 @@ held for the life of the window, since a source's delivery, slug and directory
 are fixed at create.
 
 **Nothing is forced, and a refusal is reported once.** The push is
-`discobox push` with no flags, so the lease and the related-history check are
+`discobox push` with no flags for each source it pushes — never a refresh of a
+remote source, which reaches the remote and may need a credential decision (ADR
+26-11-24-142 §2) — so the lease and the related-history check are
 ADR 0058 §6's and the window never overrides them. A source that was refused is
 held at the commit it failed on (`pushHeld`, passed back as `held`) and resolved
 but not re-sent until the branch moves — or until the origin turns out to hold
@@ -1372,6 +1409,19 @@ is on screen is the header's to say.
 question just asked: how that snapshot is kept, and why no one server can hold
 it up, is the data source's (`cli/DESIGN.md`, "Many Servers"). The window's part
 is that a poll is cheap and may return the same rows twice.
+
+**What is on screen is read afresh; the rest follows the stream.** Every
+`List` names the box the window is looking at (`listFocus`: the open
+workspace's box, or else the row under the cursor), which the data source reads
+from its server whatever else it does, so its title, diff stat and ports are
+never older than a beat. The data source keeps everything else from its
+servers' event streams, and says when one moved (`ListingChanged`): the window
+waits on that as a listener (`awaitListingChange`) and reads the listing then,
+through the same one-at-a-time `refresh` the beat uses, so a box starting or
+stopping is drawn when it happens rather than on the next 5s
+([ADR 26-12-03-793](../../../docs/adr/26-12-03-793-the-console-follows-the-sandbox-event-stream.md)).
+The beat stays: it is what reads the focus, and all there is when no server
+streams.
 
 **Slow is said, fast is silent.** There is no spinner on the listing: an
 indicator that runs on every refresh is one nobody reads, and every refresh
@@ -2991,6 +3041,23 @@ name it; a saved server no longer registered opens as every server. A create's
 card is answered with where that one discobox is cut from (`askHowToCreate`),
 and answering it leaves the view where it was.
 
+**The window does not end until its terminal has answered**
+(`queryreplies.go`). The probe's DA1, Bubble Tea's own DECRQM 2026/2027 and
+its kitty keyboard query are answered on the window's input; a window that
+ends first — an attach refused at once, against a terminal behind WSL — leaves
+the answers for the shell to read as typed input. So every way out
+(`closeWindow`) closes the window (`m.quit`, after which `Update` reads only
+the terminal's answers) and ends the program only once a DA1 asked after the
+window's last query is answered: answers come in order, so everything owed has
+arrived by then. That takes two: Bubble Tea writes a query ahead of the frame
+on the same beat, so a first frame drawn beside the first DA1 asks its
+keyboard query after it. `exitSettleLimit` bounds the wait for a terminal
+that answers no DA1, and is well over two slow links' round trips, since one
+that lapsed with answers in flight would leak them all the same. Draining the
+input after `Run` returns was the alternative, and it misses what arrives
+after the drain: the slow terminal this is for. A window ended by its context
+or a signal skips the wait, as it skips the draft.
+
 **An unsent prompt outlives the window** (`draft.go`). What is in the composer
 is written through `DataSource.SaveDraft`, one draft per machine, and
 `Session.Draft` is what the next window opens holding, wherever it is opened. Closing a
@@ -3582,6 +3649,7 @@ different set of sandboxes is a list nobody has chosen a row in.
 **The git column is where the work sits now.** The agent reports the current
 branch and commit. `*` marks uncommitted content and `⇡` marks clean committed
 work ahead of the spawn commit. The words beside it are `dirty`, `ready`,
+`partial` (clean, but a submodule of the checkout's is not checked out),
 `clean`, or `-` before a report arrives. Commits leave the box through Git push;
 the listing does not track whether they reached a remote.
 
@@ -3673,6 +3741,7 @@ the newest one where the busy line goes.
 | `readline.go` | the composer's emacs mode: the word keys, the kill ring, undo, transpose words |
 | `pane.go` | one terminal pane: its keys, messages, chrome and cursor |
 | `banner.go` | the workspace's attention band: which one is up, where it landed, and what a press on it does |
+| `bell.go` | the bell for a box the workspace is not showing: an occurrence never seen on that box, and the baseline the first reads set |
 | `credentials.go` | the credential inbox: the marks, the band's sentence, the raw request, and an answer's outcome |
 | `credential_approval.go` | single credential approval card, with inline decisions, lifetime, route scopes and binding preview |
 | `credential_request_steps.go` | credential value entry, route editing, placement consent and sending the decision |

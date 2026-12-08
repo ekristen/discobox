@@ -487,11 +487,13 @@ func (s *Service) seedBuiltIns(ctx context.Context, projectID string) ([]skipped
 		// presentation and the providers' sign-in (ADR 26-11-19-641 §4) are
 		// the same case: a built-in's bundle declared its description before
 		// any server kept it.
+		// Refresh stale hook snapshots when declarations or canonical names differ.
 		if existing != nil && existing.FileOverrides != nil &&
 			existing.Bundle == bundle && existing.BundleDigest == metadata.BundleDigest &&
 			existing.ManifestDigest == manifestDigest(metadata) &&
 			sameSecretDeclarations(existing.Secrets, declaredSecrets(metadata.Harness)) &&
-			samePresentationAndSaveBack(existing, metadata.Harness) {
+			samePresentationAndSaveBack(existing, metadata.Harness) &&
+			sameHookEvents(existing.HookEvents, declaredHookEvents(metadata.Harness)) {
 			continue
 		}
 		if existing == nil {
@@ -656,7 +658,7 @@ func (s *Service) applyResolvedPins(ctx context.Context, projectID, configID str
 		return
 	}
 	if err := s.sandboxes.UpgradeHarnessConfigSandboxes(ctx, projectID, configID); err != nil {
-		slog.WarnContext(ctx, "harness bundle resolved but stopped sandboxes were not upgraded",
+		slog.WarnContext(ctx, "harness bundle resolved but sandbox upgrade sweep failed",
 			"harnessConfigId", configID, "previousBundleDigest", previous.bundle,
 			"bundleDigest", resolved.bundle, "previousManifestDigest", previous.manifest,
 			"manifestDigest", resolved.manifest, "error", err)
@@ -863,6 +865,28 @@ func snapshotImageMetadata(config *model.HarnessConfig, inspected imageMetadata)
 	config.Volumes = append([]harness.Volume{}, metadata.Volumes...)
 	config.AdditionalGroups = append([]string{}, metadata.AdditionalGroups...)
 	config.ImageEgressHosts = egress.Normalize(image.EgressHosts)
+	config.HookEvents = declaredHookEvents(image)
+}
+
+// declaredHookEvents is the hook list a manifest declares, each event with
+// its canonical name under the provider its wiring publishes as, which need
+// not be the harness's ID (ADR 26-12-01-879 §2). nil stays nil: an
+// undeclared list is not an empty one.
+func declaredHookEvents(image *harness.Image) []model.HarnessHookEvent {
+	if image == nil || image.Hooks == nil {
+		return nil
+	}
+	events := make([]model.HarnessHookEvent, 0, len(image.Hooks.Events))
+	for _, name := range image.Hooks.Events {
+		events = append(events, model.HarnessHookEvent{Name: name, CanonicalName: harness.CanonicalHookEvent(image.Hooks.Provider, name)})
+	}
+	return events
+}
+
+// sameHookEvents reports whether a config already snapshots exactly this
+// hook list, canonical names included, and the same way declared or not.
+func sameHookEvents(a, b []model.HarnessHookEvent) bool {
+	return (a == nil) == (b == nil) && slices.Equal(a, b)
 }
 
 // bundleFiles is the file set a bundle's manifest declares, as Files
@@ -982,7 +1006,7 @@ func sameSecretDeclarations(a, b []model.HarnessConfigSecret) bool {
 	return slices.EqualFunc(a, b, func(x, y model.HarnessConfigSecret) bool {
 		return x.Name == y.Name && x.Required == y.Required && x.OneOfGroup == y.OneOfGroup && x.Delivery == y.Delivery &&
 			slices.EqualFunc(x.RejectionScope, y.RejectionScope, func(p, q model.HarnessSecretRejectionRule) bool {
-				return p.Host == q.Host && slices.Equal(p.Paths, q.Paths)
+				return p.Host == q.Host && slices.Equal(p.Paths, q.Paths) && slices.Equal(p.Statuses, q.Statuses)
 			}) &&
 			model.SameRoutes(x.Routes, y.Routes)
 	})
@@ -1012,7 +1036,7 @@ func rejectionScope(rules []harness.RejectionRule) []model.HarnessSecretRejectio
 	}
 	out := make([]model.HarnessSecretRejectionRule, 0, len(rules))
 	for _, rule := range rules {
-		out = append(out, model.HarnessSecretRejectionRule{Host: hostscope.Normalize(rule.Host), Paths: slices.Clone(rule.Paths)})
+		out = append(out, model.HarnessSecretRejectionRule{Host: hostscope.Normalize(rule.Host), Paths: slices.Clone(rule.Paths), Statuses: slices.Clone(rule.Statuses)})
 	}
 	return out
 }

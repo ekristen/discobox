@@ -13,6 +13,7 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -41,7 +42,7 @@ func (r *DockerSandboxRuntime) StartSandbox(ctx context.Context, sandboxID strin
 		return err
 	}
 	defer leave()
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "start")
 	if err != nil {
 		return err
 	}
@@ -49,11 +50,11 @@ func (r *DockerSandboxRuntime) StartSandbox(ctx context.Context, sandboxID strin
 	if err := r.authorizeExplicitStart(ctx, sandboxID, req); err != nil {
 		return err
 	}
-	return r.startLocked(ctx, sandboxID)
+	return r.startLocked(ctx, sandboxID, startWake(req))
 }
 
 func (r *DockerSandboxRuntime) StopSandbox(ctx context.Context, sandboxID string, _ *workerapimodel.PoolSandboxOperationRequest) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "stop")
 	if err != nil {
 		return err
 	}
@@ -70,7 +71,7 @@ func (r *DockerSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID str
 		return err
 	}
 	defer leave()
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "restart")
 	if err != nil {
 		return err
 	}
@@ -81,7 +82,7 @@ func (r *DockerSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID str
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
 		return err
 	}
-	return r.startLocked(ctx, sandboxID)
+	return r.startLocked(ctx, sandboxID, time.Time{})
 }
 
 // SuspendSandbox freezes a running sandbox whole with `docker pause`, under its
@@ -91,7 +92,7 @@ func (r *DockerSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID str
 // A sandbox still booting is refused like a stopped one: its boot waits for an
 // agent the freeze would keep from ever answering.
 func (r *DockerSandboxRuntime) SuspendSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxOperationRequest) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "suspend")
 	if err != nil {
 		return err
 	}
@@ -139,27 +140,29 @@ func (r *DockerSandboxRuntime) pauseLocked(ctx context.Context, sb *Sandbox) err
 // no power-down can confirm before the wakes are set aside. Neither is retried:
 // the status poll converges the document, and a resumed call that fails anyway
 // costs at most the next sleep, undone by the wake it hands back.
-func (r *DockerSandboxRuntime) resumeLocked(ctx context.Context, sb *Sandbox) error {
+func (r *DockerSandboxRuntime) resumeLocked(ctx context.Context, sb *Sandbox, wake time.Time) error {
 	if _, err := r.client.ContainerUnpause(ctx, sb.ID, client.ContainerUnpauseOptions{}); err != nil {
 		return fmt.Errorf("resume sandbox %s: %w", sb.SandboxID, err)
 	}
 	slog.InfoContext(ctx, "resumed suspended sandbox", "sandboxId", sb.SandboxID)
-	r.afterThaw(ctx, sb.SandboxID)
+	r.afterThaw(ctx, sb.SandboxID, wake)
 	return nil
 }
 
 // afterThaw delivers what changed while a sandbox was frozen, a container or
 // a machine (ADR 26-10-16-420 §4, ADR 26-11-21-395 §5): its runtime-config
 // document, and to its agent the news that it resumed, which sets aside the
-// wakes now due and counts the thaw as a start for its idle clock. Both run
-// detached from the caller; see resumeLocked for why, and why neither is the
-// thaw's to fail. The caller holds the sandbox's power lock.
-func (r *sandboxCore) afterThaw(ctx context.Context, sandboxID string) {
+// wakes now due and counts the thaw as a start for its idle clock. wake is the
+// wake the thaw's start was made for, zero for any other: the agent sets aside
+// every wake due by it too, whatever its own clock says (ADR 26-12-05-903 §2).
+// Both run detached from the caller; see resumeLocked for why, and why
+// neither is the thaw's to fail. The caller holds the sandbox's power lock.
+func (r *sandboxCore) afterThaw(ctx context.Context, sandboxID string, wake time.Time) {
 	ctx = context.WithoutCancel(ctx)
 	if err := logRuntimeConfigFailure(ctx, sandboxID, r.deliverRuntimeConfig(ctx, sandboxID, nil)); err != nil {
 		slog.WarnContext(ctx, "deliver runtime config to a resumed sandbox", "sandboxId", sandboxID, "error", err)
 	}
-	if err := r.tellResumed(ctx, sandboxID); err != nil {
+	if err := r.tellResumed(ctx, sandboxID, wake); err != nil {
 		slog.WarnContext(ctx, "tell a resumed sandbox it resumed", "sandboxId", sandboxID, "error", err)
 	}
 }
@@ -167,14 +170,15 @@ func (r *sandboxCore) afterThaw(ctx context.Context, sandboxID string) {
 // PowerDownSandbox carries out a power-down the sandbox asked for, on what the
 // sandbox confirms under the power lock rather than on what its last status
 // said: that status is a poll and a push old, and a client may have attached
-// since (ADR 26-10-16-337 §5). A confirmed idle stops the sandbox. A confirmed
-// sleep freezes it (ADR 26-10-16-420 §2), and stops it if the freeze fails:
-// the agent asked to go down, and a stop is the power-down every runtime has.
+// since (ADR 26-10-16-337 §5). A confirmed idle or exit stops the sandbox. A
+// confirmed sleep or blocked freezes it (ADR 26-10-16-420 §2, ADR 26-12-02-054
+// §3), and stops it if the freeze fails: the sandbox asked to go down, and a
+// stop is the power-down every runtime has.
 //
 // A sleep whose stop then fails leaves the sandbox up with its request
 // consumed; its idle stop puts it down in time.
 func (r *DockerSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID string, reason PowerDownReason) (Wake, error) {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "power-down")
 	if err != nil {
 		return Wake{}, err
 	}
@@ -194,12 +198,12 @@ func (r *DockerSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID s
 		return Wake{}, err
 	}
 	slog.Default().Info("powering sandbox down on its own request", "sandboxId", sandboxID, "reason", reason, "wakeAt", wake.At)
-	if reason == PowerDownSleep {
+	if reason.Freezes() {
 		err := r.pauseLocked(ctx, sb)
 		if err == nil {
 			return wake, nil
 		}
-		slog.Default().Warn("could not freeze a sleeping sandbox; stopping it", "sandboxId", sandboxID, "error", err)
+		slog.Default().Warn("could not freeze a sandbox; stopping it", "sandboxId", sandboxID, "reason", reason, "error", err)
 	}
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
 		return Wake{}, err
@@ -234,10 +238,17 @@ func (r *sandboxCore) confirmPowerDown(ctx context.Context, sandboxID string, re
 	return Wake{At: confirmed.WakeAt.UTC(), Name: confirmed.Wake}, nil
 }
 
-// tellResumed tells the sandbox agent its sandbox was thawed. An agent from
-// before the route answers 404, and has nothing to do on a resume.
-func (r *sandboxCore) tellResumed(ctx context.Context, sandboxID string) error {
-	status, data, err := r.callAutostop(ctx, sandboxID, "resumed", struct{}{})
+// tellResumed tells the sandbox agent its sandbox was thawed, naming the wake
+// the thaw's start was made for when it was made for one (ADR 26-12-05-903
+// §2). An agent from before the route answers 404, and has nothing to do on a
+// resume; one from before the wake reads no body, and judges by its own clock.
+func (r *sandboxCore) tellResumed(ctx context.Context, sandboxID string, wake time.Time) error {
+	var body autostopWake
+	if !wake.IsZero() {
+		at := wake.UTC()
+		body.WakeAt = &at
+	}
+	status, data, err := r.callAutostop(ctx, sandboxID, "resumed", body)
 	if err != nil {
 		return err
 	}
@@ -245,6 +256,38 @@ func (r *sandboxCore) tellResumed(ctx context.Context, sandboxID string) error {
 		return fmt.Errorf("status %d: %s", status, strings.TrimSpace(string(data)))
 	}
 	return nil
+}
+
+// tellWoken tells the sandbox agent that the start which just booted it was
+// made for the wake at wake (ADR 26-12-05-903 §3): every wake its boot left
+// pending that is due by it, because the sandbox's clock had not reached it,
+// is set aside, so it does not undo the next sleep. An agent from before the
+// route answers 404, and keeps today's behavior.
+func (r *sandboxCore) tellWoken(ctx context.Context, sandboxID string, wake time.Time) error {
+	at := wake.UTC()
+	status, data, err := r.callAutostop(ctx, sandboxID, "woken", autostopWake{WakeAt: &at})
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK && status != http.StatusNotFound {
+		return fmt.Errorf("status %d: %s", status, strings.TrimSpace(string(data)))
+	}
+	return nil
+}
+
+// autostopWake is the body of the agent's resumed and woken routes: the wake
+// the start was made for, absent for a thaw no wake made.
+type autostopWake struct {
+	WakeAt *time.Time `json:"wakeAt,omitempty"`
+}
+
+// startWake is the wake a start was made for, as the control plane judged it
+// due (ADR 26-12-05-903 §1): zero for a start no wake made.
+func startWake(req *workerapimodel.PoolSandboxOperationRequest) time.Time {
+	if req == nil {
+		return time.Time{}
+	}
+	return req.WakeAt.Or(time.Time{})
 }
 
 // callAutostop posts body to one of the sandbox agent's pool-only autostop
@@ -351,7 +394,7 @@ func (r *DockerSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxID
 		return false, err
 	}
 	defer leave()
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "start")
 	if err != nil {
 		return false, err
 	}
@@ -363,7 +406,7 @@ func (r *DockerSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxID
 	if sb.Status == StatusRunning {
 		return r.SandboxBooting(sandboxID), nil
 	}
-	return false, r.startLocked(ctx, sandboxID)
+	return false, r.startLocked(ctx, sandboxID, time.Time{})
 }
 
 // powerTarget returns the container a power operation acts on, and says why
@@ -393,7 +436,11 @@ func (r *DockerSandboxRuntime) powerTarget(ctx context.Context, sandboxID string
 	return nil, err
 }
 
-func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string) error {
+// startLocked starts the sandbox: it thaws a frozen one and boots a stopped
+// one, and does nothing to one running. wake is the wake the start was made
+// for, zero for any other, which a thaw or a boot tells the sandbox (ADR
+// 26-12-05-903 §§2–3).
+func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string, wake time.Time) error {
 	if err := r.finishSuspend(ctx, sandboxID); err != nil {
 		return err
 	}
@@ -414,7 +461,7 @@ func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string
 	case StatusRunning:
 		return nil
 	case StatusSuspended:
-		return r.resumeLocked(ctx, sb)
+		return r.resumeLocked(ctx, sb, wake)
 	}
 	if err := r.retireContainerWithoutRuntimeConfig(ctx, sb); err != nil {
 		return err
@@ -436,7 +483,7 @@ func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string
 		r.endBoot(sandboxID, boot, err)
 		return err
 	}
-	return r.finishBoot(ctx, sandboxID, boot)
+	return r.finishBoot(ctx, sandboxID, boot, wake)
 }
 
 // sandboxBoot is one start of a sandbox's container, from just before
@@ -550,8 +597,7 @@ func (r *DockerSandboxRuntime) stopRefusedSandbox(ctx context.Context, sandboxID
 	}
 	slog.WarnContext(ctx, "stopping a sandbox that refuses the pool's runtime config", "sandboxId", sandboxID, "error", refusal)
 	r.publishSandboxState(ctx, sandboxID, StateStopping)
-	timeout := sandboxStopTimeoutSeconds
-	if _, err := r.client.ContainerStop(ctx, sb.ID, client.ContainerStopOptions{Timeout: &timeout}); err != nil && !cerrdefs.IsNotFound(err) {
+	if err := r.stopContainer(ctx, sandboxID, sb.ID); err != nil && !cerrdefs.IsNotFound(err) {
 		slog.WarnContext(ctx, "stop a sandbox that refuses the pool's runtime config", "sandboxId", sandboxID, "error", err)
 	}
 }
@@ -702,12 +748,22 @@ func (r *sandboxCore) restateWaitingForAgent(ctx context.Context, sandboxID stri
 // behind it would be proxied into a 502. So the wait runs detached, bounded by
 // its own agentReadyBound, and the caller only waits on it for as long as its
 // own context allows.
-func (r *sandboxCore) finishBoot(ctx context.Context, sandboxID string, boot *sandboxBoot) error {
+// A boot whose start was made for a wake (wake not zero) tells the agent so
+// once it answers, before the document is delivered, so the wake joins what
+// the boot hands its primary terminal when that launch has not happened yet
+// (ADR 26-12-05-903 §3). It is not the boot's to fail, as a thaw's news is
+// not.
+func (r *sandboxCore) finishBoot(ctx context.Context, sandboxID string, boot *sandboxBoot, wake time.Time) error {
 	go func() {
 		detached := context.WithoutCancel(ctx)
 		stopRestating := r.restateWaitingForAgent(detached, sandboxID)
 		err := r.boxes.waitForSandboxAgent(detached, sandboxID)
 		refused := false
+		if err == nil && !wake.IsZero() {
+			if wokenErr := r.tellWoken(detached, sandboxID, wake); wokenErr != nil {
+				slog.WarnContext(detached, "tell a sandbox booted for a wake which wake it was", "sandboxId", sandboxID, "error", wokenErr)
+			}
+		}
 		if err == nil {
 			err = logRuntimeConfigFailure(detached, sandboxID, r.deliverRuntimeConfig(detached, sandboxID, nil))
 			refused = err != nil
@@ -825,13 +881,95 @@ func (r *DockerSandboxRuntime) stopLocked(ctx context.Context, sandboxID string)
 	if err != nil {
 		return err
 	}
+	// A container that is not running (exited, or created and never
+	// started) has nothing to stop: dockerd answers its stop 304 and emits
+	// no event, so a `stopping` published for it would stand until the next
+	// complete sync. Its stop is a no-op, reporting nothing (#1870).
+	if sb.Status != StatusRunning && sb.Status != StatusSuspended {
+		return nil
+	}
 	r.publishSandboxState(ctx, sandboxID, StateStopping)
-	timeout := sandboxStopTimeoutSeconds
-	_, err = r.client.ContainerStop(ctx, sb.ID, client.ContainerStopOptions{Timeout: &timeout})
+	return r.stopContainer(ctx, sandboxID, sb.ID)
+}
+
+// stopContainer stops a sandbox's container through stopWaitingOutExit, and
+// reports what a container that did not exit is: not left reading as stopping
+// but as Docker reports it, the stop failing saying it did not exit.
+//
+// A missing container is returned as Docker's not-found error, unchanged. A
+// caller whose context ends first gets the error and nothing is reported: the
+// container is still on its way down, and its exit event reports it.
+func (r *DockerSandboxRuntime) stopContainer(ctx context.Context, sandboxID, containerID string) error {
+	err := r.stopWaitingOutExit(ctx, containerID, sandboxStopTimeoutSeconds)
+	if !errors.Is(err, errContainerDidNotExit) || ctx.Err() != nil {
+		// A caller that went away leaves the stop to Docker, which carries it
+		// on; reading the container now, mid-grace, would report it running
+		// over the stopping just published.
+		return err
+	}
+	reportCtx, cancelReport := context.WithTimeout(context.WithoutCancel(ctx), sandboxStopReportTimeout)
+	defer cancelReport()
+	if sb, getErr := r.GetSandbox(reportCtx, sandboxID); getErr == nil {
+		state := stateFromStatus(sb.Status)
+		r.publishSandboxState(reportCtx, sandboxID, state)
+		if state == StateStopped {
+			return nil
+		}
+	}
 	return err
 }
 
-const sandboxStopTimeoutSeconds = 10
+// stopWaitingOutExit stops a container, giving it timeoutSeconds before the
+// kill, and waits out one Docker gave up on. Docker waits only a fixed while
+// for the kill's exit event; a container running nested containers (docker
+// compose in a box, a snapshot build's provisioning) can take longer than that
+// to come down, and Docker fails the stop ("tried to kill container, but did
+// not receive an exit event") although the container exits moments later
+// (#1709, #1716). So a failed stop waits for the container to be not running,
+// for at most containerStopExitWait within the caller's context, and a container
+// that exits, or goes, in that time is stopped.
+//
+// It returns nil for a stopped container; Docker's error, unchanged, for a
+// missing container or a context that ended before the wait; and one wrapping
+// errContainerDidNotExit and Docker's error for a container still running
+// when the wait ended.
+func (r *DockerSandboxRuntime) stopWaitingOutExit(ctx context.Context, containerID string, timeoutSeconds int) error {
+	_, stopErr := r.client.ContainerStop(ctx, containerID, client.ContainerStopOptions{Timeout: &timeoutSeconds})
+	if stopErr == nil || cerrdefs.IsNotFound(stopErr) || ctx.Err() != nil {
+		return stopErr
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, containerStopExitWait)
+	defer cancel()
+	waited := r.client.ContainerWait(waitCtx, containerID, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
+	select {
+	case <-waited.Result:
+		slog.InfoContext(ctx, "a container exited after Docker gave up stopping it", "containerId", containerID, "stopError", stopErr)
+		return nil
+	case err := <-waited.Error:
+		if cerrdefs.IsNotFound(err) {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return fmt.Errorf("the container had not exited when the stop was abandoned: %w", stopErr)
+		}
+	}
+	return fmt.Errorf("the container %w: %w", errContainerDidNotExit, stopErr)
+}
+
+// errContainerDidNotExit marks a stop whose container was still running when
+// stopWaitingOutExit gave up waiting for it.
+var errContainerDidNotExit = errors.New("did not exit after it was stopped")
+
+const (
+	sandboxStopTimeoutSeconds = 10
+	// sandboxStopReportTimeout bounds reading and reporting the state a stop
+	// that failed leaves the sandbox in.
+	sandboxStopReportTimeout = 10 * time.Second
+)
+
+// containerStopExitWait is how long a stop Docker gave up on waits for the
+// container to exit. A variable so a test can wait less.
+var containerStopExitWait = time.Minute
 
 var ErrStartNotAuthorized = errors.New("explicit start is no longer authorized")
 

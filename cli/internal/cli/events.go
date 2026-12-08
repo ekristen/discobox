@@ -8,8 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -27,6 +29,20 @@ const sandboxEventReset = "reset"
 // until the server has said (`retry:`).
 const defaultEventsRetry = 2 * time.Second
 
+// sandboxEventsIdle is how long a stream may send nothing before it is taken
+// for dead: the server's own bound (sse.QuietAfter). A connection gone
+// half-open — a laptop asleep, a NAT that forgot it — reads nothing and errs
+// nothing until TCP gives up minutes later, and a follower holding it would go
+// on trusting a stream that is not there. Nanoseconds, in a variable so a test
+// need not wait it out, and atomic because a follower from an earlier test can
+// still be reading it.
+var sandboxEventsIdle atomic.Int64
+
+func init() { sandboxEventsIdle.Store(int64(sse.QuietAfter)) }
+
+// errSandboxEventsIdle is a stream that went quiet for sandboxEventsIdle.
+var errSandboxEventsIdle = errors.New("read discobox events: the stream went quiet")
+
 // newEventsCommand implements `discobox events`: the project's sandbox state
 // changes as they happen, over the server's event stream (ADR 26-10-29-316).
 func (a *App) newEventsCommand() *cobra.Command {
@@ -35,7 +51,8 @@ func (a *App) newEventsCommand() *cobra.Command {
 		Short: "Print discoboxes' state changes as they happen",
 		Long: `Print a line each time a discobox in the project is created, archived or
 deleted, powers up or down, is renamed, or the program in it starts or stops
-working, finishes, or is blocked on a person.
+working, finishes, or is blocked on a person, or the kernel kills a process
+in it for want of memory.
 
 Each line names the discobox as "discobox ls" does, without what its program
 says it is doing, then gives its ID. A discobox nobody named is called by its
@@ -44,8 +61,22 @@ primary terminal's window title, so a new title is a line too.
 A discobox that powered itself down says why after its power, in the server's
 words as power= is: why=idle when it was idle for its pool's idle timeout,
 why=sleep when an agent in it went to sleep, why=exit when its primary
-terminal's shell exited. A discobox stopped by a person, or one that went
-down any other way, a crash among them, has none.
+terminal's shell exited. One a restart of its pool's VM stopped says
+why=pool-restart until it runs again. A discobox stopped by a person, or one
+that went down any other way, a crash among them, has none.
+
+A line is also printed when what the console would show a band for changes:
+approvals=N is how many requests the discobox filed wait on a person
+(credentials, host trust and the rest, with their kinds after the count when
+they are not all credential requests), rejected=N how many credentials an
+upstream refused are shown on it, and harness-changes that it offers a
+harness change to save. Each is left out when there is none. A script that
+remembers the request IDs, refusals and candidate it has seen (-o json) can
+tell a new one from one it was told about before.
+
+A discobox in which the kernel has killed a process for want of memory says
+how many it has killed since it started, oom-kills=, and the last one's name,
+quoted, oom-killed=, whether it is running or not.
 
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
@@ -113,6 +144,47 @@ type sandboxEventData struct {
 	ParentSandboxID    string            `json:"parentSandboxId,omitempty"`
 	CreatedBySandboxID string            `json:"createdBySandboxId,omitempty"`
 	PowerDownReason    string            `json:"powerDownReason,omitempty"`
+	// PoolRestart is the restart of its pool's host that stopped the
+	// discobox, until it runs again (ADR 26-12-02-200 §3).
+	PoolRestart *sandboxEventPoolRestart `json:"poolRestart,omitempty"`
+	// Approvals, Rejections and HarnessChanges are what raises a console
+	// band on the discobox (ADR 26-12-02-358 §1).
+	Approvals      []sandboxEventApproval      `json:"approvals,omitempty"`
+	Rejections     []sandboxEventRejection     `json:"rejections,omitempty"`
+	HarnessChanges *sandboxEventHarnessChanges `json:"harnessChanges,omitempty"`
+	OOMKill        *sandboxEventOOMKill        `json:"oomKill,omitempty"`
+}
+
+type sandboxEventApproval struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+}
+
+type sandboxEventRejection struct {
+	SecretID        string     `json:"secretId"`
+	Host            string     `json:"host"`
+	FirstSeen       *time.Time `json:"firstSeen,omitempty"`
+	HarnessConfigID string     `json:"harnessConfigId,omitempty"`
+}
+
+type sandboxEventHarnessChanges struct {
+	CandidateID string `json:"candidateId"`
+	State       string `json:"state"`
+}
+
+type sandboxEventPoolRestart struct {
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
+}
+
+type sandboxEventOOMKill struct {
+	At         time.Time `json:"at"`
+	Count      int64     `json:"count"`
+	Command    string    `json:"command,omitempty"`
+	PID        int64     `json:"pid,omitempty"`
+	TerminalID string    `json:"terminalId,omitempty"`
+	Limit      string    `json:"limit,omitempty"`
+	LimitBytes int64     `json:"limitBytes,omitempty"`
 }
 
 type sandboxEventProgram struct {
@@ -121,12 +193,39 @@ type sandboxEventProgram struct {
 	App   string `json:"app,omitempty"`
 }
 
-// followSandboxEvents prints events until the command is interrupted,
-// reconnecting with the last event's ID whenever the stream drops. The first
-// connection's failure is the command's; a later one is waited out, since the
-// cursor makes a reconnect lose nothing.
+// followSandboxEvents prints events until the command is interrupted. The
+// first connection's failure is the command's; a later one is waited out,
+// since the cursor makes a reconnect lose nothing.
 func (a *App) followSandboxEvents(cmd *cobra.Command, projectID, sandboxID string) error {
-	ctx := cmd.Context()
+	return a.streamSandboxEvents(cmd.Context(), projectID, func(event sandboxEvent) error {
+		if sandboxID != "" && event.Event != sandboxEventReset && event.Data.SandboxID != sandboxID {
+			return nil
+		}
+		if err := a.writeSandboxEvent(cmd, event); err != nil {
+			return eventsOutputError{err}
+		}
+		return nil
+	}, func(err error, connected bool) error {
+		var refused *sandboxEventsRefused
+		var output eventsOutputError
+		if !connected || errors.As(err, &refused) || errors.As(err, &output) {
+			if err == nil {
+				err = errors.New("the server ended the event stream")
+			}
+			return err
+		}
+		return nil
+	})
+}
+
+// streamSandboxEvents follows a project's event stream until ctx ends,
+// reconnecting with the last ID the stream gave whenever it drops, after the
+// server's `retry:`. onEvent is given every event that says something (one
+// with only an ID moves the cursor). onDrop is asked after each connection
+// ends, with how it ended and whether any connection was ever opened: an
+// error from it ends the follow with that error, nil reconnects. The follow
+// ends with nil when ctx does.
+func (a *App) streamSandboxEvents(ctx context.Context, projectID string, onEvent func(sandboxEvent) error, onDrop func(err error, connected bool) error) error {
 	cursor := ""
 	retry := defaultEventsRetry
 	connected := false
@@ -137,21 +236,14 @@ func (a *App) followSandboxEvents(cmd *cobra.Command, projectID, sandboxID strin
 					retry = time.Duration(ms) * time.Millisecond
 				}
 			}
-		}, func(event sandboxEvent) error {
+		}, nil, func(event sandboxEvent) error {
 			if event.ID != "" {
 				cursor = event.ID
 			}
-			// An event with only an ID moves the cursor and says nothing.
 			if event.Event == "" {
 				return nil
 			}
-			if sandboxID != "" && event.Event != sandboxEventReset && event.Data.SandboxID != sandboxID {
-				return nil
-			}
-			if err := a.writeSandboxEvent(cmd, event); err != nil {
-				return eventsOutputError{err}
-			}
-			return nil
+			return onEvent(event)
 		})
 		connected = connected || opened
 		select {
@@ -160,12 +252,7 @@ func (a *App) followSandboxEvents(cmd *cobra.Command, projectID, sandboxID strin
 			return nil
 		default:
 		}
-		var refused *sandboxEventsRefused
-		var output eventsOutputError
-		if !connected || errors.As(err, &refused) || errors.As(err, &output) {
-			if err == nil {
-				err = errors.New("the server ended the event stream")
-			}
+		if err := onDrop(err, connected); err != nil {
 			return err
 		}
 		select {
@@ -190,8 +277,12 @@ type sandboxEventsRefused struct{ message string }
 func (e *sandboxEventsRefused) Error() string { return "read discobox events: " + e.message }
 
 // readSandboxEvents reads one connection's events, from after cursor, until
-// it ends. It reports whether the server opened the stream.
-func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, onField func(field, value string), onEvent func(sandboxEvent) error) (bool, error) {
+// it ends. It reports whether the server opened the stream, and tells onOpen,
+// when it is not nil, the moment it does: a quiet stream can stay open for
+// minutes before its first event.
+func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, onField func(field, value string), onOpen func(), onEvent func(sandboxEvent) error) (bool, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	baseURL, httpClient, err := a.httpClient()
 	if err != nil {
 		return false, err
@@ -211,6 +302,13 @@ func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, o
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		// A plain-text refusal is turned into an error by the client's own
+		// transport before the status is looked at below: most often the
+		// route an older server never had. It is refused all the same.
+		var plain *plainStatusError
+		if errors.As(err, &plain) && plain.code < http.StatusInternalServerError {
+			return false, &sandboxEventsRefused{message: plain.Error()}
+		}
 		return false, fmt.Errorf("read discobox events: %w", err)
 	}
 	defer resp.Body.Close()
@@ -225,7 +323,13 @@ func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, o
 		}
 		return false, &sandboxEventsRefused{message: message}
 	}
-	return true, sse.Read(resp.Body, onField, func(id, event, data string) error {
+	if onOpen != nil {
+		onOpen()
+	}
+	body := &idleReader{r: resp.Body, idle: time.Duration(sandboxEventsIdle.Load())}
+	body.timer = time.AfterFunc(body.idle, func() { cancel(errSandboxEventsIdle) })
+	defer body.timer.Stop()
+	err = sse.Read(body, onField, func(id, event, data string) error {
 		decoded := sandboxEvent{ID: id, Event: event}
 		if data != "" {
 			if err := json.Unmarshal([]byte(data), &decoded.Data); err != nil {
@@ -234,6 +338,26 @@ func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, o
 		}
 		return onEvent(decoded)
 	})
+	if cause := context.Cause(ctx); errors.Is(cause, errSandboxEventsIdle) {
+		return true, cause
+	}
+	return true, err
+}
+
+// idleReader is a stream's body that puts off its timer each time it reads
+// something, so the timer goes off only after idle with nothing read.
+type idleReader struct {
+	r     io.Reader
+	idle  time.Duration
+	timer *time.Timer
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.idle)
+	}
+	return n, err
 }
 
 // writeSandboxEvent prints one event: a line of JSON with -o json, otherwise
@@ -263,8 +387,13 @@ func (a *App) writeSandboxEvent(cmd *cobra.Command, event sandboxEvent) error {
 		power = "-"
 	}
 	fields = append(fields, "power="+terminalSafe(power))
-	if data.PowerDownReason != "" {
+	switch {
+	case data.PowerDownReason != "":
 		fields = append(fields, "why="+terminalSafe(data.PowerDownReason))
+	case data.PoolRestart != nil:
+		// Why in a word, as power-down reasons are; -o json carries the
+		// restart's time and reason.
+		fields = append(fields, "why=pool-restart")
 	}
 	if program := data.Program; program != nil {
 		agent := program.State
@@ -276,9 +405,50 @@ func (a *App) writeSandboxEvent(cmd *cobra.Command, event sandboxEvent) error {
 		}
 		fields = append(fields, "agent="+terminalSafe(agent))
 	}
+	if kill := data.OOMKill; kill != nil {
+		fields = append(fields, fmt.Sprintf("oom-kills=%d", kill.Count))
+		if kill.Command != "" {
+			// The process names itself, so its name is quoted: one that holds
+			// " state=stopped" would otherwise read as a field of the line.
+			fields = append(fields, "oom-killed="+terminalSafe(strconv.Quote(kill.Command)))
+		}
+	}
 	if tags := sandboxmeta.FormatTags(data.Tags); tags != "" {
 		fields = append(fields, "tags="+terminalSafe(tags))
 	}
+	if approvals := formatApprovals(data.Approvals); approvals != "" {
+		fields = append(fields, "approvals="+terminalSafe(approvals))
+	}
+	if len(data.Rejections) > 0 {
+		fields = append(fields, "rejected="+strconv.Itoa(len(data.Rejections)))
+	}
+	if data.HarnessChanges != nil {
+		fields = append(fields, "harness-changes")
+	}
 	_, err := fmt.Fprintln(out, strings.Join(fields, "  "))
 	return err
+}
+
+// formatApprovals is how many requests wait on a person, followed by their
+// kinds when any is not a credential request: "2", or "2(credential,trust)".
+func formatApprovals(approvals []sandboxEventApproval) string {
+	if len(approvals) == 0 {
+		return ""
+	}
+	var kinds []string
+	onlyCredentials := true
+	for _, approval := range approvals {
+		if approval.Kind != "credential" {
+			onlyCredentials = false
+		}
+		if !slices.Contains(kinds, approval.Kind) {
+			kinds = append(kinds, approval.Kind)
+		}
+	}
+	count := strconv.Itoa(len(approvals))
+	if onlyCredentials {
+		return count
+	}
+	slices.Sort(kinds)
+	return count + "(" + strings.Join(kinds, ",") + ")"
 }

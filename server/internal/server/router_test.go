@@ -68,7 +68,8 @@ func newTestApp(ctx context.Context, t *testing.T, db *database.DB) *chi.Mux {
 	t.Helper()
 	opts := DefaultAppOptions()
 	opts.AssetDir = t.TempDir()
-	router, _, _, stop, err := NewApp(ctx, db.Write, db.Read, opts)
+	opts.DataDir = t.TempDir()
+	router, _, _, stop, err := NewApp(ctx, db.Write, db.Read, db.CurrentRead(), opts)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
 	}
@@ -87,7 +88,7 @@ func newTestApp(ctx context.Context, t *testing.T, db *database.DB) *chi.Mux {
 func TestNewAppRequiresAnAssetDir(t *testing.T) {
 	ctx := context.Background()
 	db := newAppTestDB(ctx, t)
-	if _, _, _, _, err := NewApp(ctx, db.Write, db.Read, DefaultAppOptions()); err == nil || !strings.Contains(err.Error(), "asset directory is required") {
+	if _, _, _, _, err := NewApp(ctx, db.Write, db.Read, db.CurrentRead(), DefaultAppOptions()); err == nil || !strings.Contains(err.Error(), "asset directory is required") {
 		t.Fatalf("NewApp with no AssetDir: err = %v, want the asset directory refused", err)
 	}
 }
@@ -1066,5 +1067,41 @@ func TestNewAppResolvesDefaultProjectAlias(t *testing.T) {
 	}
 	if !project.Default {
 		t.Fatal("expected default project flag")
+	}
+}
+
+// NewApp refuses an empty data directory before it touches the database: sshd
+// reads authorized_keys there, and the first start imports an earlier
+// release's SSH host key file from it.
+func TestNewAppRequiresADataDir(t *testing.T) {
+	ctx := context.Background()
+	db := newAppTestDB(ctx, t)
+	opts := DefaultAppOptions()
+	opts.AssetDir = t.TempDir()
+	if _, _, _, _, err := NewApp(ctx, db.Write, db.Read, db.CurrentRead(), opts); err == nil || !strings.Contains(err.Error(), "data directory is required") {
+		t.Fatalf("NewApp with no DataDir: err = %v, want the data directory refused", err)
+	}
+}
+
+func TestNewRouterCreateSandboxAllowsAnOmittedHandle(t *testing.T) {
+	router := newStubRouterForTest()
+	harness := httptest.NewRecorder()
+	router.ServeHTTP(harness, jsonRequest(http.MethodPost, "/projects/"+testDefaultProjectID+"/harness-configs",
+		`{"name":"shell","bundle":"discobox-harness-shell:local"}`))
+	if harness.Code != http.StatusOK {
+		t.Fatalf("POST /harness-configs status = %d, body = %s", harness.Code, harness.Body.String())
+	}
+	for _, body := range []string{
+		`{}`,
+		`{"harnessName":"shell"}`,
+		`{"harnessName":"shell","config":{}}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, jsonRequest(http.MethodPost, "/projects/"+testDefaultProjectID+"/sandboxes", body))
+			if resp.Code != http.StatusAccepted {
+				t.Fatalf("POST /sandboxes status = %d, want 202, body = %s", resp.Code, resp.Body.String())
+			}
+		})
 	}
 }

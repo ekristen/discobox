@@ -25,19 +25,37 @@ func TestCreateTakesThePoolsPlatform(t *testing.T) {
 		var err error
 		created, err = svc.CreateSandbox(ctx, "project-1", services.CreateSandboxBody{
 			HarnessName: serverapi.NewOptString("codex"),
-			Config:      serverapi.SandboxCreateConfig{Name: name},
+			Config:      serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString(name)}),
 		})
 		return err
 	}
 
-	if err := create("undeclared"); err != nil {
+	// A create naming its user, since one naming none waits for the pool's
+	// platform (ADR 26-11-19-859).
+	if err := st.CreatePool(ctx, &model.Pool{
+		ID: "pool-undeclared", ProjectID: "project-1",
+		PoolManifest: model.PoolManifest{Name: "pool-undeclared", ProviderInstanceID: "provider-1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	undeclared := serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("undeclared")}
+	undeclared.SetUser(serverapi.NewOptSandboxUser(serverapi.SandboxUser{
+		Name: serverapi.NewOptString("ada"), UID: serverapi.NewOptInt64(1000), Gid: serverapi.NewOptInt64(1000),
+	}))
+	var err error
+	created, err = svc.CreateSandbox(ctx, "project-1", services.CreateSandboxBody{
+		HarnessName: serverapi.NewOptString("codex"),
+		PoolId:      serverapi.NewOptString("pool-undeclared"),
+		Config:      serverapi.NewOptSandboxCreateConfig(undeclared),
+	})
+	if err != nil {
 		t.Fatalf("create on a pool that has not declared a platform: %v", err)
 	}
 	if !created.Platform.IsZero() {
 		t.Fatalf("platform = %q before the pool declared one, want none", created.Platform)
 	}
 	for _, hosts := range []platform.Platform{{OS: "linux", Arch: "riscv64"}, platform.Pool()} {
-		if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", hosts, platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+		if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", hosts, platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := create("on-" + hosts.Arch); err != nil {
@@ -66,17 +84,17 @@ func TestCreateTakesThePoolsImageKind(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.UpdatePoolStatus(ctx, "pool-boxd", platform.Pool(), platform.VM("boxd"), store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := st.UpdatePoolStatus(ctx, "pool-boxd", platform.Pool(), platform.VM("boxd"), store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, pool := range []string{"pool-boxd", "pool-1"} {
 		created, err := svc.CreateSandbox(ctx, "project-1", services.CreateSandboxBody{
 			HarnessName: serverapi.NewOptString("shell"),
 			PoolId:      serverapi.NewOptString(pool),
-			Config:      serverapi.SandboxCreateConfig{Name: "on-" + pool},
+			Config:      serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("on-" + pool)}),
 		})
 		if err != nil {
 			t.Fatalf("create on %s: %v", pool, err)
@@ -102,10 +120,10 @@ func TestCreateJudgesTheUserByThePoolsPlatform(t *testing.T) {
 	create := func(name string) error {
 		_, err := svc.CreateSandbox(ctx, "project-1", services.CreateSandboxBody{
 			HarnessName: serverapi.NewOptString("codex"),
-			Config: serverapi.SandboxCreateConfig{
-				Name: name,
+			Config: serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{
+				Name: serverapi.NewOptString(name),
 				User: serverapi.NewOptSandboxUser(macAccount),
-			},
+			}),
 		})
 		return err
 	}
@@ -120,7 +138,7 @@ func TestCreateJudgesTheUserByThePoolsPlatform(t *testing.T) {
 		{platform.Platform{OS: "linux", Arch: "arm64"}, false},
 		{platform.Platform{OS: "darwin", Arch: "arm64"}, true},
 	} {
-		if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", tc.hosts, platform.VM("vz"), store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+		if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", tc.hosts, platform.VM("vz"), store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 			t.Fatal(err)
 		}
 		err := create("on-" + tc.hosts.OS)

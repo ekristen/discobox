@@ -47,8 +47,10 @@ const (
 // protocol, and then for its primary device attributes, which every terminal
 // answers. A terminal answers in order, so one that knows the protocol has
 // said so before its attributes arrive, and attributes with no answer before
-// them are a terminal that does not.
-func probeProgramStatus() tea.Cmd {
+// them are a terminal that does not. The DA1 is counted as the way out's are
+// (attributesQuery), since its answer is owed on the window's input too.
+func (m *Model) probeProgramStatus() tea.Cmd {
+	m.attributesOwed++
 	return tea.Raw(programstatus.QuerySequence + ansi.RequestPrimaryDeviceAttributes)
 }
 
@@ -109,6 +111,13 @@ func (m *Model) focusedProgramStatus() (programstatus.Record, bool) {
 			if !ok {
 				return programstatus.Record{}, false
 			}
+			// The poll carries the box's waiting tags joined on by its
+			// sandbox agent; the stream is the program's own words, so it
+			// takes the same join here from the tags the listing carries, or
+			// a waiting box would flip back to idle whenever its stream is
+			// newer (ADR 26-12-04-064 §3).
+			tags, _ := sandboxmeta.ParseTags(box.Tags)
+			status = sandboxmeta.AgentStatus(status, tags, time.Time{})
 			rec := status.Record()
 			rec.Title = recordTitle(box)
 			return rec, true
