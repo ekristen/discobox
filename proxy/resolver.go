@@ -27,6 +27,10 @@ type SecretResolveRequest = secrets.ResolveRequest
 // SecretResolveResult is the output of a SecretResolver.
 type SecretResolveResult = secrets.ResolveResult
 
+// SecretSigV4Credentials are what a SecretResolver answers a request with a
+// scope with: what the proxy signs it again with (ADR 26-12-04-798 §3).
+type SecretSigV4Credentials = secrets.SigV4Credentials
+
 // SecretRawRequest asks a SecretResolver for the value of a client's raw
 // binding, by its sentinel (ADR 26-10-27-840).
 type SecretRawRequest = secrets.RawRequest
