@@ -794,6 +794,10 @@ func (h *httpProxy) swapSecrets(req *http.Request, meta *requestMeta, client cli
 	preSwapHeader := req.Header.Clone()
 	h.planInspection(req, meta, client, preURL)
 	readBody := routeBody(req)
+	if h.leaksSecretKey(req, client.ID) {
+		span.SetAttributes(attribute.Bool("proxy.secret_swap.authorized", false))
+		return h.refuseSigV4(req, meta, client, preURL, preSwapHeader, http.StatusForbidden, "secret key sentinel sent")
+	}
 	matched, err := swapper.Match(req, client.ID)
 	if err != nil {
 		span.SetAttributes(attribute.Bool("proxy.secret_swap.authorized", false))
@@ -813,6 +817,15 @@ func (h *httpProxy) swapSecrets(req *http.Request, meta *requestMeta, client cli
 		return refused
 	}
 	span.SetAttributes(attribute.Bool("proxy.secret_swap.authorized", true))
+	// A request the sandbox signed with an aws sentinel is signed again, not
+	// swapped: its signature covers the key ID (ADR 26-12-04-798 §5).
+	signed, err := h.signsAWS(req, matched)
+	if err != nil {
+		return h.refuseSigV4(req, meta, client, preURL, preSwapHeader, http.StatusBadRequest, err.Error())
+	}
+	if signed != nil {
+		return h.resignAWS(req, meta, client, preURL, preSwapHeader, signed, matched, body)
+	}
 	var preSwapQuery string
 	if req.URL != nil {
 		preSwapQuery = req.URL.RawQuery

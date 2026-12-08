@@ -6071,6 +6071,18 @@ A sentinel stands in for the secret inside a discobox, shaped like the value so
 a client that checks a key's prefix accepts it. --format sets that shape when
 reading it from the value gets it wrong, and is kept when the value changes.
 
+An aws secret (--type aws) is never swapped: a discobox signs with sentinels
+shaped like AWS credentials, and its pool's proxy signs the request again with
+a key derived for the day, region and service. --mode assume-role mints a
+session per discobox from --role-arn; --mode static signs with the key itself,
+for S3-compatible stores. Bind it in a variable ending ACCESS_KEY_ID, such as
+AWS_ACCESS_KEY_ID: the secret key and session token arrive beside it.
+
+  discobox secret create --name aws --type aws --mode assume-role \
+    --access-key-id AKIA... --secret-access-key-file - \
+    --role-arn arn:aws:iam::123456789012:role/discobox \
+    --route 'iam.amazonaws.com' --route 's3.us-east-1.amazonaws.com'
+
 A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked],
 one per --route:
 
@@ -6125,27 +6137,35 @@ discobox secret create --name NAME --type TYPE [flags]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
+| --access-key-id | string |  | aws: the source access key ID |
 | --access-token-expires-at | int64 | 0 | When the access token goes stale, unix milliseconds |
 | --allow-raw | bool | false | Let a person hand a discobox the value itself (secret bind --raw, secret request approve --raw), rather than only a sentinel its pool exchanges Value when passed without an argument: true. |
 | --client-id | string |  | OAuth client the grant belongs to |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --external-id | string |  | aws assume-role: the external ID the role's trust policy asks for |
 | --format | string |  | Shape of the sentinels that stand in for this secret: literal text with {charset:length} tokens, such as 'sk-ant-oat01-{base64url:95}'. Charsets: digits, hex, HEX, lower, upper, alnum, base62, base32, base64url, base64. Default: read from the value |
 | --help, -h | bool | false | help for create Value when passed without an argument: true. |
 | --max-binding-ttl | duration |  | Longest a binding of this secret may last: 1h, 3d, 2w, 1mo, or forever (default 1h) |
+| --mode | string |  | aws: assume-role (a session per discobox) or static (the key itself) |
 | --name | string |  | Secret name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --refresh-command | string |  | Command that prints a new value on this machine, such as 'gh auth token'; run without a shell, and offered to whoever renews the token ("" removes it) |
 | --refresh-token | string |  | OAuth refresh token, spent server-side to renew the access token |
+| --role-arn | string |  | aws assume-role: the role each discobox's session assumes |
 | --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on an open one and no =blocked one (repeatable) |
 | --scope | stringArray | [] | What the grant may do, as the authorization server returned it (repeatable) |
+| --secret-access-key-file | string |  | aws: a file holding the source secret access key, or - for stdin |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --session-duration | duration | 0s | aws assume-role: how long a session lasts, 15m to 1h (default 1h) |
+| --session-policy-file | string |  | aws assume-role: a file holding an inline session policy (JSON), which can only narrow the role |
+| --sts-region | string |  | aws assume-role: the region whose STS endpoint mints sessions (default us-east-1) |
 | --subscription-type | string |  | The plan or account kind the grant belongs to |
 | --token | string |  | The credential itself, or an OAuth access token |
 | --token-url | string |  | Where the refresh token is exchanged for a new access token |
 | --ttl | duration |  | How long a value is good for before a new one is asked for: 5m, 1h, or forever (default 5m with --refresh-command) |
-| --type | string |  | Secret type: token or oauth (default token) |
+| --type | string |  | Secret type: token, oauth or aws (default token) |
 | --value-json | string |  | Secret value JSON or @path |
 
 ## discobox secret get
@@ -6576,23 +6596,31 @@ discobox secret update SECRET [flags]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
+| --access-key-id | string |  | aws: the source access key ID |
 | --access-token-expires-at | int64 | 0 | When the access token goes stale, unix milliseconds |
 | --allow-raw | bool | false | Let a person hand a discobox the value itself (secret bind --raw, secret request approve --raw), rather than only a sentinel its pool exchanges; --allow-raw=false removes the raw bindings that stand Value when passed without an argument: true. |
 | --clear-route | bool | false | Remove the secret's routes, so it is sent nowhere until it has some again Value when passed without an argument: true. |
 | --client-id | string |  | OAuth client the grant belongs to |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --external-id | string |  | aws assume-role: the external ID the role's trust policy asks for |
 | --format | string |  | Shape of the sentinels that stand in for this secret: literal text with {charset:length} tokens, such as 'sk-ant-oat01-{base64url:95}'. Charsets: digits, hex, HEX, lower, upper, alnum, base62, base32, base64url, base64. Default: read from the value; "" goes back to that. A running discobox keeps the sentinel already in its environment |
 | --help, -h | bool | false | help for update Value when passed without an argument: true. |
 | --max-binding-ttl | duration |  | Longest a binding of this secret may last: 1h, 3d, 2w, 1mo, or forever (omit to leave it as it is) |
+| --mode | string |  | aws: assume-role (a session per discobox) or static (the key itself) |
 | --name | string |  | Secret name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --refresh-command | string |  | Command that prints a new value on this machine, such as 'gh auth token'; run without a shell, and offered to whoever renews the token ("" removes it) |
 | --refresh-token | string |  | OAuth refresh token, spent server-side to renew the access token |
+| --role-arn | string |  | aws assume-role: the role each discobox's session assumes |
 | --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on an open one and no =blocked one (repeatable); replaces the secret's routes |
 | --scope | stringArray | [] | What the grant may do, as the authorization server returned it (repeatable) |
+| --secret-access-key-file | string |  | aws: a file holding the source secret access key, or - for stdin |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --session-duration | duration | 0s | aws assume-role: how long a session lasts, 15m to 1h (default 1h) |
+| --session-policy-file | string |  | aws assume-role: a file holding an inline session policy (JSON), which can only narrow the role |
+| --sts-region | string |  | aws assume-role: the region whose STS endpoint mints sessions (default us-east-1) |
 | --subscription-type | string |  | The plan or account kind the grant belongs to |
 | --token | string |  | The credential itself, or an OAuth access token |
 | --token-url | string |  | Where the refresh token is exchanged for a new access token |

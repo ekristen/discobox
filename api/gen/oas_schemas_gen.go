@@ -2812,6 +2812,7 @@ type CreateSecretBodyType string
 const (
 	CreateSecretBodyTypeToken CreateSecretBodyType = "token"
 	CreateSecretBodyTypeOAuth CreateSecretBodyType = "oauth"
+	CreateSecretBodyTypeAWS   CreateSecretBodyType = "aws"
 )
 
 // AllValues returns all CreateSecretBodyType values.
@@ -2819,6 +2820,7 @@ func (CreateSecretBodyType) AllValues() []CreateSecretBodyType {
 	return []CreateSecretBodyType{
 		CreateSecretBodyTypeToken,
 		CreateSecretBodyTypeOAuth,
+		CreateSecretBodyTypeAWS,
 	}
 }
 
@@ -2828,6 +2830,8 @@ func (s CreateSecretBodyType) MarshalText() ([]byte, error) {
 	case CreateSecretBodyTypeToken:
 		return []byte(s), nil
 	case CreateSecretBodyTypeOAuth:
+		return []byte(s), nil
+	case CreateSecretBodyTypeAWS:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -2842,6 +2846,9 @@ func (s *CreateSecretBodyType) UnmarshalText(data []byte) error {
 		return nil
 	case CreateSecretBodyTypeOAuth:
 		*s = CreateSecretBodyTypeOAuth
+		return nil
+	case CreateSecretBodyTypeAWS:
+		*s = CreateSecretBodyTypeAWS
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -16763,6 +16770,98 @@ func (o OptSandboxUser) Or(d SandboxUser) SandboxUser {
 	return d
 }
 
+// NewOptSecretAWS returns new OptSecretAWS with value set to v.
+func NewOptSecretAWS(v SecretAWS) OptSecretAWS {
+	return OptSecretAWS{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSecretAWS is optional SecretAWS.
+type OptSecretAWS struct {
+	Value SecretAWS
+	Set   bool
+}
+
+// IsSet returns true if OptSecretAWS was set.
+func (o OptSecretAWS) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSecretAWS) Reset() {
+	var v SecretAWS
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSecretAWS) SetTo(v SecretAWS) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSecretAWS) Get() (v SecretAWS, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSecretAWS) Or(d SecretAWS) SecretAWS {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSecretAWSValue returns new OptSecretAWSValue with value set to v.
+func NewOptSecretAWSValue(v SecretAWSValue) OptSecretAWSValue {
+	return OptSecretAWSValue{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSecretAWSValue is optional SecretAWSValue.
+type OptSecretAWSValue struct {
+	Value SecretAWSValue
+	Set   bool
+}
+
+// IsSet returns true if OptSecretAWSValue was set.
+func (o OptSecretAWSValue) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSecretAWSValue) Reset() {
+	var v SecretAWSValue
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSecretAWSValue) SetTo(v SecretAWSValue) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSecretAWSValue) Get() (v SecretAWSValue, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSecretAWSValue) Or(d SecretAWSValue) SecretAWSValue {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSecretBinding returns new OptSecretBinding with value set to v.
 func NewOptSecretBinding(v SecretBinding) OptSecretBinding {
 	return OptSecretBinding{
@@ -17953,6 +18052,98 @@ func (o OptSecretValueTokenRequestEncoding) Get() (v SecretValueTokenRequestEnco
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSecretValueTokenRequestEncoding) Or(d SecretValueTokenRequestEncoding) SecretValueTokenRequestEncoding {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSigV4Credentials returns new OptSigV4Credentials with value set to v.
+func NewOptSigV4Credentials(v SigV4Credentials) OptSigV4Credentials {
+	return OptSigV4Credentials{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSigV4Credentials is optional SigV4Credentials.
+type OptSigV4Credentials struct {
+	Value SigV4Credentials
+	Set   bool
+}
+
+// IsSet returns true if OptSigV4Credentials was set.
+func (o OptSigV4Credentials) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSigV4Credentials) Reset() {
+	var v SigV4Credentials
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSigV4Credentials) SetTo(v SigV4Credentials) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSigV4Credentials) Get() (v SigV4Credentials, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSigV4Credentials) Or(d SigV4Credentials) SigV4Credentials {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSigV4Scope returns new OptSigV4Scope with value set to v.
+func NewOptSigV4Scope(v SigV4Scope) OptSigV4Scope {
+	return OptSigV4Scope{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSigV4Scope is optional SigV4Scope.
+type OptSigV4Scope struct {
+	Value SigV4Scope
+	Set   bool
+}
+
+// IsSet returns true if OptSigV4Scope was set.
+func (o OptSigV4Scope) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSigV4Scope) Reset() {
+	var v SigV4Scope
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSigV4Scope) SetTo(v SigV4Scope) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSigV4Scope) Get() (v SigV4Scope, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSigV4Scope) Or(d SigV4Scope) SigV4Scope {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -24247,7 +24438,8 @@ type ResolveSandboxSecretBody struct {
 	// Sentinel placeholder value observed in the request.
 	Sentinel string `json:"sentinel"`
 	// Destination host of the outbound request.
-	Host string `json:"host"`
+	Host  string        `json:"host"`
+	Scope OptSigV4Scope `json:"scope"`
 }
 
 // GetSchema returns the value of Schema.
@@ -24270,6 +24462,11 @@ func (s *ResolveSandboxSecretBody) GetHost() string {
 	return s.Host
 }
 
+// GetScope returns the value of Scope.
+func (s *ResolveSandboxSecretBody) GetScope() OptSigV4Scope {
+	return s.Scope
+}
+
 // SetSchema sets the value of Schema.
 func (s *ResolveSandboxSecretBody) SetSchema(val OptURI) {
 	s.Schema = val
@@ -24288,6 +24485,11 @@ func (s *ResolveSandboxSecretBody) SetSentinel(val string) {
 // SetHost sets the value of Host.
 func (s *ResolveSandboxSecretBody) SetHost(val string) {
 	s.Host = val
+}
+
+// SetScope sets the value of Scope.
+func (s *ResolveSandboxSecretBody) SetScope(val OptSigV4Scope) {
+	s.Scope = val
 }
 
 // Result of resolving a sentinel. The value is present only when status is approved.
@@ -24312,7 +24514,8 @@ type ResolveSandboxSecretResponse struct {
 	// Names the value: it moves when the secret's value is replaced, and not when the control plane
 	// renews it. Present only when status is approved. The pool's proxy drops a held value whose
 	// generation is no longer the sentinel's, and names it in a report about the value (#1022).
-	ValueGeneration OptString `json:"valueGeneration"`
+	ValueGeneration OptString           `json:"valueGeneration"`
+	Sigv4           OptSigV4Credentials `json:"sigv4"`
 }
 
 // GetSchema returns the value of Schema.
@@ -24350,6 +24553,11 @@ func (s *ResolveSandboxSecretResponse) GetValueGeneration() OptString {
 	return s.ValueGeneration
 }
 
+// GetSigv4 returns the value of Sigv4.
+func (s *ResolveSandboxSecretResponse) GetSigv4() OptSigV4Credentials {
+	return s.Sigv4
+}
+
 // SetSchema sets the value of Schema.
 func (s *ResolveSandboxSecretResponse) SetSchema(val OptURI) {
 	s.Schema = val
@@ -24383,6 +24591,11 @@ func (s *ResolveSandboxSecretResponse) SetReportScope(val []SecretReportRule) {
 // SetValueGeneration sets the value of ValueGeneration.
 func (s *ResolveSandboxSecretResponse) SetValueGeneration(val OptString) {
 	s.ValueGeneration = val
+}
+
+// SetSigv4 sets the value of Sigv4.
+func (s *ResolveSandboxSecretResponse) SetSigv4(val OptSigV4Credentials) {
+	s.Sigv4 = val
 }
 
 func (*ResolveSandboxSecretResponse) resolveSandboxSecretRes() {}
@@ -32918,6 +33131,7 @@ type Secret struct {
 	// names one; 0 lets bindings never lapse.
 	MaxBindingTTLSeconds int64          `json:"maxBindingTTLSeconds"`
 	OAuth                OptSecretOAuth `json:"oauth"`
+	AWS                  OptSecretAWS   `json:"aws"`
 	// The command a person's client may run to produce a new value (ADR 26-09-25-122). Advice to the
 	// client; the server never runs it.
 	RefreshCommand OptNilStringArray `json:"refreshCommand"`
@@ -32987,6 +33201,11 @@ func (s *Secret) GetMaxBindingTTLSeconds() int64 {
 // GetOAuth returns the value of OAuth.
 func (s *Secret) GetOAuth() OptSecretOAuth {
 	return s.OAuth
+}
+
+// GetAWS returns the value of AWS.
+func (s *Secret) GetAWS() OptSecretAWS {
+	return s.AWS
 }
 
 // GetRefreshCommand returns the value of RefreshCommand.
@@ -33084,6 +33303,11 @@ func (s *Secret) SetOAuth(val OptSecretOAuth) {
 	s.OAuth = val
 }
 
+// SetAWS sets the value of AWS.
+func (s *Secret) SetAWS(val OptSecretAWS) {
+	s.AWS = val
+}
+
 // SetRefreshCommand sets the value of RefreshCommand.
 func (s *Secret) SetRefreshCommand(val OptNilStringArray) {
 	s.RefreshCommand = val
@@ -33138,6 +33362,283 @@ func (*Secret) createSecretRes()  {}
 func (*Secret) getSecretRes()     {}
 func (*Secret) refreshSecretRes() {}
 func (*Secret) updateSecretRes()  {}
+
+// What an aws credential is, without being it. Never the secret access key.
+// Ref: #/components/schemas/SecretAWS
+type SecretAWS struct {
+	// How it signs.
+	Mode SecretAWSMode `json:"mode"`
+	// The source access key ID's last four characters.
+	AccessKeyIdSuffix OptString `json:"accessKeyIdSuffix"`
+	// The role assumed.
+	RoleArn OptString `json:"roleArn"`
+	// Whether the role is assumed with an external ID.
+	ExternalId OptBool `json:"externalId"`
+	// Whether sessions carry an inline session policy.
+	SessionPolicy OptBool `json:"sessionPolicy"`
+	// How long a session lasts.
+	DurationSeconds OptInt64 `json:"durationSeconds"`
+	// The region whose STS endpoint mints sessions.
+	StsRegion OptString `json:"stsRegion"`
+}
+
+// GetMode returns the value of Mode.
+func (s *SecretAWS) GetMode() SecretAWSMode {
+	return s.Mode
+}
+
+// GetAccessKeyIdSuffix returns the value of AccessKeyIdSuffix.
+func (s *SecretAWS) GetAccessKeyIdSuffix() OptString {
+	return s.AccessKeyIdSuffix
+}
+
+// GetRoleArn returns the value of RoleArn.
+func (s *SecretAWS) GetRoleArn() OptString {
+	return s.RoleArn
+}
+
+// GetExternalId returns the value of ExternalId.
+func (s *SecretAWS) GetExternalId() OptBool {
+	return s.ExternalId
+}
+
+// GetSessionPolicy returns the value of SessionPolicy.
+func (s *SecretAWS) GetSessionPolicy() OptBool {
+	return s.SessionPolicy
+}
+
+// GetDurationSeconds returns the value of DurationSeconds.
+func (s *SecretAWS) GetDurationSeconds() OptInt64 {
+	return s.DurationSeconds
+}
+
+// GetStsRegion returns the value of StsRegion.
+func (s *SecretAWS) GetStsRegion() OptString {
+	return s.StsRegion
+}
+
+// SetMode sets the value of Mode.
+func (s *SecretAWS) SetMode(val SecretAWSMode) {
+	s.Mode = val
+}
+
+// SetAccessKeyIdSuffix sets the value of AccessKeyIdSuffix.
+func (s *SecretAWS) SetAccessKeyIdSuffix(val OptString) {
+	s.AccessKeyIdSuffix = val
+}
+
+// SetRoleArn sets the value of RoleArn.
+func (s *SecretAWS) SetRoleArn(val OptString) {
+	s.RoleArn = val
+}
+
+// SetExternalId sets the value of ExternalId.
+func (s *SecretAWS) SetExternalId(val OptBool) {
+	s.ExternalId = val
+}
+
+// SetSessionPolicy sets the value of SessionPolicy.
+func (s *SecretAWS) SetSessionPolicy(val OptBool) {
+	s.SessionPolicy = val
+}
+
+// SetDurationSeconds sets the value of DurationSeconds.
+func (s *SecretAWS) SetDurationSeconds(val OptInt64) {
+	s.DurationSeconds = val
+}
+
+// SetStsRegion sets the value of StsRegion.
+func (s *SecretAWS) SetStsRegion(val OptString) {
+	s.StsRegion = val
+}
+
+// How it signs.
+type SecretAWSMode string
+
+const (
+	SecretAWSModeAssumeRole SecretAWSMode = "assume-role"
+	SecretAWSModeStatic     SecretAWSMode = "static"
+)
+
+// AllValues returns all SecretAWSMode values.
+func (SecretAWSMode) AllValues() []SecretAWSMode {
+	return []SecretAWSMode{
+		SecretAWSModeAssumeRole,
+		SecretAWSModeStatic,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SecretAWSMode) MarshalText() ([]byte, error) {
+	switch s {
+	case SecretAWSModeAssumeRole:
+		return []byte(s), nil
+	case SecretAWSModeStatic:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SecretAWSMode) UnmarshalText(data []byte) error {
+	switch SecretAWSMode(data) {
+	case SecretAWSModeAssumeRole:
+		*s = SecretAWSModeAssumeRole
+		return nil
+	case SecretAWSModeStatic:
+		*s = SecretAWSModeStatic
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// An aws secret's source credential and how it signs (type=aws, ADR 26-12-04-798 §1). The secret
+// access key never leaves the server: the pool is handed keys derived per day, region and service.
+// Ref: #/components/schemas/SecretAWSValue
+type SecretAWSValue struct {
+	// The source access key ID.
+	AccessKeyId string `json:"accessKeyId"`
+	// The source secret access key. Never returned.
+	SecretAccessKey string `json:"secretAccessKey"`
+	// Assume-role mints a session per discobox from roleArn; static signs with the key itself, for
+	// S3-compatible stores and long-lived IAM user keys.
+	Mode SecretAWSValueMode `json:"mode"`
+	// The role assumed (mode=assume-role).
+	RoleArn OptString `json:"roleArn"`
+	// The role's external ID, when its trust policy asks for one (mode=assume-role).
+	ExternalId OptString `json:"externalId"`
+	// An inline session policy, JSON, which can only narrow the role (mode=assume-role).
+	SessionPolicy OptString `json:"sessionPolicy"`
+	// How long a session lasts, 900 to 3600; 0 is 3600 (mode=assume-role).
+	DurationSeconds OptInt64 `json:"durationSeconds"`
+	// The region whose STS endpoint mints sessions; empty is us-east-1 (mode=assume-role).
+	StsRegion OptString `json:"stsRegion"`
+}
+
+// GetAccessKeyId returns the value of AccessKeyId.
+func (s *SecretAWSValue) GetAccessKeyId() string {
+	return s.AccessKeyId
+}
+
+// GetSecretAccessKey returns the value of SecretAccessKey.
+func (s *SecretAWSValue) GetSecretAccessKey() string {
+	return s.SecretAccessKey
+}
+
+// GetMode returns the value of Mode.
+func (s *SecretAWSValue) GetMode() SecretAWSValueMode {
+	return s.Mode
+}
+
+// GetRoleArn returns the value of RoleArn.
+func (s *SecretAWSValue) GetRoleArn() OptString {
+	return s.RoleArn
+}
+
+// GetExternalId returns the value of ExternalId.
+func (s *SecretAWSValue) GetExternalId() OptString {
+	return s.ExternalId
+}
+
+// GetSessionPolicy returns the value of SessionPolicy.
+func (s *SecretAWSValue) GetSessionPolicy() OptString {
+	return s.SessionPolicy
+}
+
+// GetDurationSeconds returns the value of DurationSeconds.
+func (s *SecretAWSValue) GetDurationSeconds() OptInt64 {
+	return s.DurationSeconds
+}
+
+// GetStsRegion returns the value of StsRegion.
+func (s *SecretAWSValue) GetStsRegion() OptString {
+	return s.StsRegion
+}
+
+// SetAccessKeyId sets the value of AccessKeyId.
+func (s *SecretAWSValue) SetAccessKeyId(val string) {
+	s.AccessKeyId = val
+}
+
+// SetSecretAccessKey sets the value of SecretAccessKey.
+func (s *SecretAWSValue) SetSecretAccessKey(val string) {
+	s.SecretAccessKey = val
+}
+
+// SetMode sets the value of Mode.
+func (s *SecretAWSValue) SetMode(val SecretAWSValueMode) {
+	s.Mode = val
+}
+
+// SetRoleArn sets the value of RoleArn.
+func (s *SecretAWSValue) SetRoleArn(val OptString) {
+	s.RoleArn = val
+}
+
+// SetExternalId sets the value of ExternalId.
+func (s *SecretAWSValue) SetExternalId(val OptString) {
+	s.ExternalId = val
+}
+
+// SetSessionPolicy sets the value of SessionPolicy.
+func (s *SecretAWSValue) SetSessionPolicy(val OptString) {
+	s.SessionPolicy = val
+}
+
+// SetDurationSeconds sets the value of DurationSeconds.
+func (s *SecretAWSValue) SetDurationSeconds(val OptInt64) {
+	s.DurationSeconds = val
+}
+
+// SetStsRegion sets the value of StsRegion.
+func (s *SecretAWSValue) SetStsRegion(val OptString) {
+	s.StsRegion = val
+}
+
+// Assume-role mints a session per discobox from roleArn; static signs with the key itself, for
+// S3-compatible stores and long-lived IAM user keys.
+type SecretAWSValueMode string
+
+const (
+	SecretAWSValueModeAssumeRole SecretAWSValueMode = "assume-role"
+	SecretAWSValueModeStatic     SecretAWSValueMode = "static"
+)
+
+// AllValues returns all SecretAWSValueMode values.
+func (SecretAWSValueMode) AllValues() []SecretAWSValueMode {
+	return []SecretAWSValueMode{
+		SecretAWSValueModeAssumeRole,
+		SecretAWSValueModeStatic,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SecretAWSValueMode) MarshalText() ([]byte, error) {
+	switch s {
+	case SecretAWSValueModeAssumeRole:
+		return []byte(s), nil
+	case SecretAWSValueModeStatic:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SecretAWSValueMode) UnmarshalText(data []byte) error {
+	switch SecretAWSValueMode(data) {
+	case SecretAWSValueModeAssumeRole:
+		*s = SecretAWSValueModeAssumeRole
+		return nil
+	case SecretAWSValueModeStatic:
+		*s = SecretAWSValueModeStatic
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // A secret made available to a target: existing and unexpired, it is the whole of the permission.
 // Use delivers the credential's sentinel in envVar; delegate lets a discobox the binding covers give
@@ -34716,6 +35217,7 @@ type SecretRejectionSecretType string
 const (
 	SecretRejectionSecretTypeToken SecretRejectionSecretType = "token"
 	SecretRejectionSecretTypeOAuth SecretRejectionSecretType = "oauth"
+	SecretRejectionSecretTypeAWS   SecretRejectionSecretType = "aws"
 )
 
 // AllValues returns all SecretRejectionSecretType values.
@@ -34723,6 +35225,7 @@ func (SecretRejectionSecretType) AllValues() []SecretRejectionSecretType {
 	return []SecretRejectionSecretType{
 		SecretRejectionSecretTypeToken,
 		SecretRejectionSecretTypeOAuth,
+		SecretRejectionSecretTypeAWS,
 	}
 }
 
@@ -34732,6 +35235,8 @@ func (s SecretRejectionSecretType) MarshalText() ([]byte, error) {
 	case SecretRejectionSecretTypeToken:
 		return []byte(s), nil
 	case SecretRejectionSecretTypeOAuth:
+		return []byte(s), nil
+	case SecretRejectionSecretTypeAWS:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -34746,6 +35251,9 @@ func (s *SecretRejectionSecretType) UnmarshalText(data []byte) error {
 		return nil
 	case SecretRejectionSecretTypeOAuth:
 		*s = SecretRejectionSecretTypeOAuth
+		return nil
+	case SecretRejectionSecretTypeAWS:
+		*s = SecretRejectionSecretTypeAWS
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -36289,6 +36797,7 @@ type SecretType string
 const (
 	SecretTypeToken SecretType = "token"
 	SecretTypeOAuth SecretType = "oauth"
+	SecretTypeAWS   SecretType = "aws"
 )
 
 // AllValues returns all SecretType values.
@@ -36296,6 +36805,7 @@ func (SecretType) AllValues() []SecretType {
 	return []SecretType{
 		SecretTypeToken,
 		SecretTypeOAuth,
+		SecretTypeAWS,
 	}
 }
 
@@ -36305,6 +36815,8 @@ func (s SecretType) MarshalText() ([]byte, error) {
 	case SecretTypeToken:
 		return []byte(s), nil
 	case SecretTypeOAuth:
+		return []byte(s), nil
+	case SecretTypeAWS:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -36320,6 +36832,9 @@ func (s *SecretType) UnmarshalText(data []byte) error {
 	case SecretTypeOAuth:
 		*s = SecretTypeOAuth
 		return nil
+	case SecretTypeAWS:
+		*s = SecretTypeAWS
+		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
@@ -36329,6 +36844,7 @@ func (s *SecretType) UnmarshalText(data []byte) error {
 // Write-only -- no response ever carries it.
 // Ref: #/components/schemas/SecretValue
 type SecretValue struct {
+	AWS OptSecretAWSValue `json:"aws"`
 	// When the access token goes stale, unix milliseconds. 0 or absent means unknown, and the credential
 	// is then refreshed only when an upstream rejects it.
 	AccessTokenExpiresAt OptInt64 `json:"accessTokenExpiresAt"`
@@ -36352,6 +36868,11 @@ type SecretValue struct {
 	TokenRequestEncoding OptSecretValueTokenRequestEncoding `json:"tokenRequestEncoding"`
 	// Where the refresh token is exchanged for a new access token (type=oauth).
 	TokenUrl OptString `json:"tokenUrl"`
+}
+
+// GetAWS returns the value of AWS.
+func (s *SecretValue) GetAWS() OptSecretAWSValue {
+	return s.AWS
 }
 
 // GetAccessTokenExpiresAt returns the value of AccessTokenExpiresAt.
@@ -36397,6 +36918,11 @@ func (s *SecretValue) GetTokenRequestEncoding() OptSecretValueTokenRequestEncodi
 // GetTokenUrl returns the value of TokenUrl.
 func (s *SecretValue) GetTokenUrl() OptString {
 	return s.TokenUrl
+}
+
+// SetAWS sets the value of AWS.
+func (s *SecretValue) SetAWS(val OptSecretAWSValue) {
+	s.AWS = val
 }
 
 // SetAccessTokenExpiresAt sets the value of AccessTokenExpiresAt.
@@ -36556,6 +37082,93 @@ func (s *ServerPeer) SetPeerId(val OptString) {
 }
 
 func (*ServerPeer) getServerPeerRes() {}
+
+// What the pool's proxy signs a request again with for an aws secret (ADR 26-12-04-798 §3). Never
+// the secret access key.
+// Ref: #/components/schemas/SigV4Credentials
+type SigV4Credentials struct {
+	// The real access key ID.
+	AccessKeyId string `json:"accessKeyId"`
+	// The session's token; absent for a long-lived key.
+	SessionToken OptString `json:"sessionToken"`
+	// The key derived for the scope asked for, hex.
+	SigningKey string `json:"signingKey"`
+}
+
+// GetAccessKeyId returns the value of AccessKeyId.
+func (s *SigV4Credentials) GetAccessKeyId() string {
+	return s.AccessKeyId
+}
+
+// GetSessionToken returns the value of SessionToken.
+func (s *SigV4Credentials) GetSessionToken() OptString {
+	return s.SessionToken
+}
+
+// GetSigningKey returns the value of SigningKey.
+func (s *SigV4Credentials) GetSigningKey() string {
+	return s.SigningKey
+}
+
+// SetAccessKeyId sets the value of AccessKeyId.
+func (s *SigV4Credentials) SetAccessKeyId(val string) {
+	s.AccessKeyId = val
+}
+
+// SetSessionToken sets the value of SessionToken.
+func (s *SigV4Credentials) SetSessionToken(val OptString) {
+	s.SessionToken = val
+}
+
+// SetSigningKey sets the value of SigningKey.
+func (s *SigV4Credentials) SetSigningKey(val string) {
+	s.SigningKey = val
+}
+
+// The credential scope a request was signed for with an aws secret's access key ID sentinel: the day,
+//
+//	region and service a signing key is asked for (ADR 26-12-04-798 §3). Set only to resolve such a
+//
+// sentinel, which is never swapped.
+// Ref: #/components/schemas/SigV4Scope
+type SigV4Scope struct {
+	// UTC day, YYYYMMDD.
+	Date string `json:"date"`
+	// AWS region, or a provider's own (auto for R2).
+	Region string `json:"region"`
+	// Signing name of the service.
+	Service string `json:"service"`
+}
+
+// GetDate returns the value of Date.
+func (s *SigV4Scope) GetDate() string {
+	return s.Date
+}
+
+// GetRegion returns the value of Region.
+func (s *SigV4Scope) GetRegion() string {
+	return s.Region
+}
+
+// GetService returns the value of Service.
+func (s *SigV4Scope) GetService() string {
+	return s.Service
+}
+
+// SetDate sets the value of Date.
+func (s *SigV4Scope) SetDate(val string) {
+	s.Date = val
+}
+
+// SetRegion sets the value of Region.
+func (s *SigV4Scope) SetRegion(val string) {
+	s.Region = val
+}
+
+// SetService sets the value of Service.
+func (s *SigV4Scope) SetService(val string) {
+	s.Service = val
+}
 
 // Ref: #/components/schemas/SourceDelivery
 type SourceDelivery struct {

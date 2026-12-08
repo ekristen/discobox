@@ -26,6 +26,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"github.com/discobox-ai/discobox/pkg/sigv4"
 )
 
 // ErrDenied indicates a sentinel is unknown, unapproved, or not permitted for
@@ -42,6 +43,10 @@ type ResolveRequest struct {
 	ClientID string
 	Sentinel string
 	Host     string
+	// Scope is set for a request the sandbox signed with the sentinel as an
+	// AWS access key ID (ADR 26-12-04-798 §3): the day, region and service a
+	// signing key is asked for. Zero is a value to swap.
+	Scope sigv4.Scope
 }
 
 // ResolveResult carries a resolved value and the time its grant expires. A zero
@@ -67,6 +72,20 @@ type ResolveResult struct {
 	// value since replaced judges nothing. Empty from a control plane that
 	// predates it.
 	Generation string
+	// SigV4 answers a request with a Scope: what the proxy signs the
+	// request again with, in place of Value, which is empty
+	// (ADR 26-12-04-798 §3). Nil for a secret that does not sign.
+	SigV4 *SigV4Credentials
+}
+
+// SigV4Credentials are what a request signed with an aws sentinel is signed
+// again with: the real access key ID, a session's token (empty for a
+// long-lived key), and the key derived for the scope asked for. Never the
+// secret access key.
+type SigV4Credentials struct {
+	AccessKeyID  string
+	SessionToken string
+	Key          []byte
 }
 
 // ReportRule is one host, and the paths on it, whose answer says whether a
@@ -417,6 +436,9 @@ type cacheKey struct {
 	clientID string
 	sentinel string
 	host     string
+	// scope is a signing key's, zero for a value: an aws sentinel resolves
+	// separately for every day, region and service it signs for.
+	scope sigv4.Scope
 }
 
 type previousValue struct {
@@ -428,6 +450,8 @@ type previousValue struct {
 
 type cacheEntry struct {
 	value string
+	// sigv4 is a signing answer's, in place of value (ResolveResult.SigV4).
+	sigv4 *SigV4Credentials
 	// secretID rides the cached value because the audit row needs it on every
 	// request, not only the one that resolved, and a sentinel stands for one
 	// secret.
@@ -1126,7 +1150,7 @@ func entryFor(st *settings, result ResolveResult, now time.Time) (cacheEntry, bo
 		// refresh, it will resolve synchronously once expired.
 		refreshAt = time.Time{}
 	}
-	return cacheEntry{value: result.Value, secretID: result.SecretID, reportScope: result.ReportScope, generation: result.Generation, expiresAt: expiresAt, refreshAt: refreshAt}, true
+	return cacheEntry{value: result.Value, sigv4: result.SigV4, secretID: result.SecretID, reportScope: result.ReportScope, generation: result.Generation, expiresAt: expiresAt, refreshAt: refreshAt}, true
 }
 
 // triggerRefresh refreshes a soft-expired entry in the background, deduplicated
@@ -1151,7 +1175,7 @@ func (s *Swapper) triggerRefresh(key cacheKey) {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 		defer cancel()
-		result, err := s.resolver.Resolve(ctx, ResolveRequest{ClientID: key.clientID, Sentinel: key.sentinel, Host: key.host})
+		result, err := s.resolver.Resolve(ctx, ResolveRequest{ClientID: key.clientID, Sentinel: key.sentinel, Host: key.host, Scope: key.scope})
 		now := s.now()
 		st := s.settings.Load()
 		if err != nil {

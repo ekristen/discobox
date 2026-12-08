@@ -978,6 +978,40 @@ sent. An origin that repeats the handshake's credential in a message (an
 echo, a "connected as …" frame) reaches the sandbox unchanged and the capture
 without it.
 
+### Re-signing an AWS SigV4 request
+
+A SigV4 signature covers the access key ID and never carries the secret, so
+nothing written over a sentinel makes it valid. A request whose
+`Authorization` (or presigned query) names one of the client's sentinels as
+its access key ID is re-signed in place of `Apply` (`proxy/sigv4.go`,
+`pkg/sigv4`; [ADR 26-12-04-798](../docs/adr/26-12-04-798-a-secret-may-be-aws-credentials-the-pool-proxy-signs-with.md)):
+
+1. It is authorized against its routes like any request, before anything is
+   resolved.
+2. Its signature is verified with the secret key sentinel, derived from the
+   access key ID sentinel (`sigv4.SecretKeySentinel`), over its own
+   `SignedHeaders` and payload hash, trying the double-escaped path and then
+   S3's single one. A mismatch is refused (`sigv4: canonical request
+   differs`): the proxy signs nothing the sandbox did not sign.
+3. The payload hash is `X-Amz-Content-Sha256` where the request names one
+   (S3 streams through unread); otherwise the body is hashed, up to
+   `sigv4BodyLimit`, past which or of unknown length it is a 413. Signed
+   streaming (`STREAMING-AWS4-…`) is refused.
+4. `Swapper.ResolveSigV4` asks for a key for the scope (today at the proxy's
+   clock, the request's region and service), cached per scope. The answer
+   is the real access key ID, a session token, and the derived key, never
+   the secret; a secret that answers with a value is refused.
+5. `sigv4.Resign` sets `X-Amz-Date` to the proxy's clock, the session token
+   (or takes it out for a long-lived key), and the new signature, over the
+   same `SignedHeaders`.
+
+Also refused: a request carrying a secret key sentinel anywhere in its
+headers or URL, a session token that is not the delivered sentinel, a
+gateway match, another sentinel beside the key ID, and an amazonaws.com host
+whose region label differs from the scope's. A re-signed request is not
+retried or reported (AWS refuses with 400/403 and a code), and its response
+is an exchange: never cached, its headers redacted.
+
 ## Raw Secrets
 
 A raw binding hands the sandbox the value itself rather than a sentinel

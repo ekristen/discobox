@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/hex"
 	"net/http"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"github.com/discobox-ai/discobox/pkg/sigv4"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -184,11 +186,31 @@ func (h *Handler) ResolveSandboxSecret(ctx context.Context, req *apimodel.Resolv
 	if !principal.HasScope(poolauth.ScopeSecretResolve) {
 		return apiError(apperrors.NewStatusError(http.StatusForbidden, "secret:resolve scope required")), nil
 	}
-	resolution, err := h.services.Secrets.ResolveSandboxSecret(ctx, principal.PoolID, req.SandboxId, req.Sentinel, req.Host)
+	var scope *sigv4.Scope
+	if asked, ok := req.Scope.Get(); ok {
+		scope = &sigv4.Scope{Date: asked.Date, Region: asked.Region, Service: asked.Service}
+	}
+	resolution, err := h.services.Secrets.ResolveSandboxSecret(ctx, principal.PoolID, req.SandboxId, req.Sentinel, req.Host, scope)
 	if err != nil {
 		return apiError(err), nil
 	}
 	resp := apimodel.ResolveSandboxSecretResponse{Status: serverapi.ResolveSandboxSecretResponseStatusPending}
+	if resolution.Status == model.SecretRequestStatusApproved && resolution.SigV4 != nil {
+		// An aws secret's answer: a key for the scope, never the secret
+		// (ADR 26-12-04-798 §3).
+		resp.Status = serverapi.ResolveSandboxSecretResponseStatusApproved
+		sigV4 := apimodel.SigV4Credentials{AccessKeyId: resolution.SigV4.AccessKeyID, SigningKey: hex.EncodeToString(resolution.SigV4.SigningKey)}
+		if resolution.SigV4.SessionToken != "" {
+			sigV4.SetSessionToken(serverapi.NewOptString(resolution.SigV4.SessionToken))
+		}
+		resp.SetSigv4(serverapi.NewOptSigV4Credentials(sigV4))
+		if resolution.ExpiresAt != nil {
+			resp.SetExpiresAt(serverapi.NewOptDateTime(*resolution.ExpiresAt))
+		}
+		resp.SetSecretId(serverapi.NewOptString(resolution.SecretID))
+		resp.SetValueGeneration(serverapi.NewOptString(resolution.ValueGeneration))
+		return &resp, nil
+	}
 	if resolution.Status == model.SecretRequestStatusApproved && resolution.Value != nil && resolution.Value.Token != "" {
 		resp.Status = serverapi.ResolveSandboxSecretResponseStatusApproved
 		resp.SetValue(serverapi.NewOptString(resolution.Value.Token))

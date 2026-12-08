@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/bindingplan"
 	"github.com/discobox-ai/discobox/pkg/secretformat"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"github.com/discobox-ai/discobox/pkg/sigv4"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -273,19 +275,28 @@ func (s *Service) AssignSandboxHarnessSecrets(ctx context.Context, projectID, sa
 	}); err != nil {
 		return nil, err
 	}
-	envSentinel := make(map[string]string, len(rows))
+	types, err := s.store.SecretTypes(ctx, projectID, rows)
+	if err != nil {
+		return nil, err
+	}
+	envRow := make(map[string]model.SandboxSecret, len(rows))
 	for _, row := range rows {
 		// A raw binding is delivered by the sandbox agent to every process it
 		// starts; its sentinel is only the pool's handle (ADR 26-10-27-840).
 		if row.Raw == "" {
-			envSentinel[row.EnvName] = row.Sentinel
+			envRow[row.EnvName] = row
 		}
 	}
 	result := map[string]string{}
 	for _, applied := range harnessBindings.Use {
-		if sentinel, ok := envSentinel[applied.Binding.EnvName]; ok {
-			result[applied.Binding.EnvName] = sentinel
+		row, ok := envRow[applied.Binding.EnvName]
+		if !ok {
+			continue
 		}
+		if types[row.SecretID] == model.SecretTypeAWS {
+			maps.Copy(result, sigv4.DeliveredEnv(row.EnvName, row.Sentinel))
+		}
+		result[row.EnvName] = row.Sentinel
 	}
 	if changed {
 		if err := s.pushSandboxSentinels(ctx, sandboxModel); err != nil {
@@ -310,7 +321,11 @@ func (s *Service) pushSandboxSentinels(ctx context.Context, sandboxModel *model.
 	if err != nil {
 		return err
 	}
-	sentinels, secretEnv, rawSecrets := sentinelDelivery(assignments)
+	types, err := s.store.SecretTypes(ctx, sandboxModel.ProjectID, assignments)
+	if err != nil {
+		return err
+	}
+	sentinels, secretEnv, rawSecrets := sentinelDelivery(assignments, types)
 	if sentinels == nil {
 		// An empty set, not none: it is what removes the last sentinel.
 		sentinels = []string{}
@@ -348,7 +363,12 @@ func (s *Service) pushSandboxSentinels(ctx context.Context, sandboxModel *model.
 // sentinels delivered into it and swapped, its secret environment, and its raw
 // bindings (ADR 26-10-27-840), whose sentinel is only the pool's handle for
 // the value and is delivered nowhere. Each is nil when there are none.
-func sentinelDelivery(assignments []model.SandboxSecret) ([]string, map[string]string, map[string]RawSecret) {
+//
+// A row of an aws secret (types, by secret ID) delivers its secret key and
+// session token sentinels beside its access key ID's (ADR 26-12-04-798 §2):
+// derived from it, never swapped, so they are not among the sentinels. A
+// variable a row of its own delivers keeps that row's sentinel.
+func sentinelDelivery(assignments []model.SandboxSecret, types map[string]string) ([]string, map[string]string, map[string]RawSecret) {
 	var sentinels []string
 	var secretEnv map[string]string
 	var raw map[string]RawSecret
@@ -364,7 +384,14 @@ func sentinelDelivery(assignments []model.SandboxSecret) ([]string, map[string]s
 		if secretEnv == nil {
 			secretEnv = map[string]string{}
 		}
-		secretEnv[assignment.EnvName] = assignment.Sentinel
+		if types[assignment.SecretID] == model.SecretTypeAWS {
+			maps.Copy(secretEnv, sigv4.DeliveredEnv(assignment.EnvName, assignment.Sentinel))
+		}
+	}
+	for _, assignment := range assignments {
+		if assignment.Raw == "" {
+			secretEnv[assignment.EnvName] = assignment.Sentinel
+		}
 	}
 	return sentinels, secretEnv, raw
 }

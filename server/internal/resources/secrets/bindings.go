@@ -210,7 +210,13 @@ func checkBindingShape(binding *model.SecretBinding) error {
 // §§1-2): one with no valid delivery, one not for use, one of a secret that
 // does not allow raw, one handed on under a delegation, and one a discobox
 // makes. A sentinel binding passes.
+//
+// It also holds a binding of an aws secret to its shape (checkAWSBinding),
+// since every door that writes a binding asks it of the binding's secret.
 func checkRawBinding(ctx context.Context, binding *model.SecretBinding, secret *model.Secret) error {
+	if err := checkAWSBinding(binding, secret); err != nil {
+		return err
+	}
 	if binding.Raw == "" {
 		return nil
 	}
