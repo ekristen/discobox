@@ -39,15 +39,15 @@ const (
 
 	HeaderAuthorization = "Authorization"
 	HeaderDate          = "X-Amz-Date"
-	HeaderSecurityToken = "X-Amz-Security-Token"
+	HeaderSecurityToken = "X-Amz-Security-Token" //nolint:gosec // G101: a header name, not a credential.
 	HeaderContentSHA256 = "X-Amz-Content-Sha256"
 
 	QueryAlgorithm     = "X-Amz-Algorithm"
-	QueryCredential    = "X-Amz-Credential"
+	QueryCredential    = "X-Amz-Credential" //nolint:gosec // G101: a query parameter's name, not a credential.
 	QueryDate          = "X-Amz-Date"
 	QuerySignedHeaders = "X-Amz-SignedHeaders"
 	QuerySignature     = "X-Amz-Signature"
-	QuerySecurityToken = "X-Amz-Security-Token"
+	QuerySecurityToken = "X-Amz-Security-Token" //nolint:gosec // G101: a query parameter's name, not a credential.
 )
 
 // streamingPrefix starts every payload hash that signs an aws-chunked body
@@ -128,7 +128,8 @@ func Parse(req *http.Request) (*Signed, bool, error) {
 		return nil, false, nil
 	}
 	query, err := url.ParseQuery(req.URL.RawQuery)
-	if err != nil || query.Get(QueryAlgorithm) == "" {
+	if err != nil {
+		//nolint:nilerr // A query this package cannot read carries no presigned signature it reads; the request is judged as unsigned.
 		return nil, false, nil
 	}
 	if query.Get(QueryAlgorithm) != Algorithm {

@@ -46,7 +46,7 @@ func createAWSSecret(t *testing.T, svc *resourcesecrets.Service, name string, va
 
 // awsBox gives sb-1 an aws secret in AWS_ACCESS_KEY_ID, and answers the
 // access key ID sentinel it holds.
-func awsBox(t *testing.T, svc *resourcesecrets.Service, st *store.Store, sec *model.Secret) string {
+func awsBox(t *testing.T, st *store.Store, sec *model.Secret) string {
 	t.Helper()
 	createSandbox(t, st, "sb-1", "pool-1")
 	keyID := sec.Format[:4] + "SENTINELSENTINEL"
@@ -119,7 +119,7 @@ func TestResolveStaticAWSSecret(t *testing.T) {
 	svc, st := newResolveFixture(t)
 	ctx := context.Background()
 	sec := createAWSSecret(t, svc, "r2", apigen.SecretAWSValue{AccessKeyId: sourceKeyID, SecretAccessKey: sourceSecret, Mode: apigen.SecretAWSValueModeStatic})
-	keyID := awsBox(t, svc, st, sec)
+	keyID := awsBox(t, st, sec)
 
 	scope := today()
 	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", keyID, "acct.r2.cloudflarestorage.com", &scope)
@@ -183,7 +183,7 @@ func TestResolveAssumeRoleAWSSecret(t *testing.T) {
 		RoleArn: apigen.NewOptString("arn:aws:iam::123456789012:role/discobox"), ExternalId: apigen.NewOptString("ext"),
 		DurationSeconds: apigen.NewOptInt64(900), StsRegion: apigen.NewOptString("us-west-2"),
 	})
-	keyID := awsBox(t, svc, st, sec)
+	keyID := awsBox(t, st, sec)
 	if !sigv4.Session(keyID) {
 		t.Fatalf("sentinel %q is not a session's", keyID)
 	}
@@ -222,7 +222,7 @@ func TestAssumeRoleRefusedIsDenied(t *testing.T) {
 		AccessKeyId: sourceKeyID, SecretAccessKey: sourceSecret, Mode: apigen.SecretAWSValueModeAssumeRole,
 		RoleArn: apigen.NewOptString("arn:aws:iam::123456789012:role/discobox"),
 	})
-	keyID := awsBox(t, svc, st, sec)
+	keyID := awsBox(t, st, sec)
 	scope := today()
 	res, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", keyID, "iam.amazonaws.com", &scope)
 	if err != nil || res.Status != model.SecretRequestStatusDenied {
@@ -245,7 +245,7 @@ func TestSDKSignaturesVerify(t *testing.T) {
 		{service: "s3", url: "https://bucket.s3.us-east-1.amazonaws.com/a%20key/with%2Bplus~and=equals?list-type=2&prefix=a%20b", s3: true},
 	} {
 		t.Run(tc.service, func(t *testing.T) {
-			req, err := http.NewRequest(http.MethodPost, tc.url, strings.NewReader(tc.body))
+			req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, tc.url, strings.NewReader(tc.body))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -155,9 +155,13 @@ func checkAWSBinding(binding *model.SecretBinding, secret *model.Secret) error {
 // key ID and session token to sign with, and the key derived for the scope,
 // held no longer than the session, the scope's day, or r.expiresAt.
 func (s *Service) resolveAWS(ctx context.Context, r resolved, scope sigv4.Scope) (*model.SandboxSecretResolution, error) {
+	if !scope.Valid() {
+		return deniedResolution(), nil
+	}
 	now := time.Now().UTC()
-	day, err := time.Parse(sigv4.DateFormat, scope.Date)
-	if !scope.Valid() || err != nil || day.Before(now.Add(-awsScopeSkew).Truncate(24*time.Hour)) || day.After(now.Add(awsScopeSkew)) {
+	// Valid has parsed the date already.
+	day, _ := time.Parse(sigv4.DateFormat, scope.Date)
+	if day.Before(now.Add(-awsScopeSkew).Truncate(24*time.Hour)) || day.After(now.Add(awsScopeSkew)) {
 		return deniedResolution(), nil
 	}
 	value, err := s.store.OpenSecretValue(ctx, r.secret)
@@ -300,14 +304,16 @@ func (s *Service) assumeRole(ctx context.Context, value *model.SecretAWSValue, s
 		duration = awsDefaultDuration
 	}
 	form := url.Values{
-		"Action":          {"AssumeRole"},
-		"Version":         {"2011-06-15"},
-		"RoleArn":         {value.RoleARN},
-		"RoleSessionName": {awsName(sandbox.Name, sandbox.ID, 64)},
-		"DurationSeconds": {strconv.FormatInt(int64(duration/time.Second), 10)},
-		"SourceIdentity":  {awsName(sandbox.ID, sandbox.ID, 64)},
-		"Tags.member.1.Key": {"discobox-box"}, "Tags.member.1.Value": {awsTagValue(sandbox.Name, sandbox.ID)},
-		"Tags.member.2.Key": {"discobox-project"}, "Tags.member.2.Value": {awsTagValue(secret.ProjectID, secret.ProjectID)},
+		"Action":              {"AssumeRole"},
+		"Version":             {"2011-06-15"},
+		"RoleArn":             {value.RoleARN},
+		"RoleSessionName":     {awsName(sandbox.Name, sandbox.ID, 64)},
+		"DurationSeconds":     {strconv.FormatInt(int64(duration/time.Second), 10)},
+		"SourceIdentity":      {awsName(sandbox.ID, sandbox.ID, 64)},
+		"Tags.member.1.Key":   {"discobox-box"},
+		"Tags.member.1.Value": {awsTagValue(sandbox.Name, sandbox.ID)},
+		"Tags.member.2.Key":   {"discobox-project"},
+		"Tags.member.2.Value": {awsTagValue(secret.ProjectID, secret.ProjectID)},
 	}
 	if value.ExternalID != "" {
 		form.Set("ExternalId", value.ExternalID)
