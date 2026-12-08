@@ -160,6 +160,7 @@ COPY pkg/sandboxpath ./pkg/sandboxpath
 COPY pkg/sandboxtree ./pkg/sandboxtree
 COPY pkg/sandboxuser ./pkg/sandboxuser
 COPY pkg/secretroute ./pkg/secretroute
+COPY pkg/sigv4 ./pkg/sigv4
 COPY pkg/sourcecache ./pkg/sourcecache
 COPY pkg/sourceref ./pkg/sourceref
 COPY pkg/tarlinks ./pkg/tarlinks
