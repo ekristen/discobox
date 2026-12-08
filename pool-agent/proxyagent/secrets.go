@@ -3,6 +3,7 @@ package proxyagent
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"github.com/discobox-ai/discobox/pkg/sigv4"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/proxy"
 	"github.com/discobox-ai/discobox/proxy/egress"
@@ -649,6 +651,23 @@ type resolveRequestBody struct {
 	SandboxID string `json:"sandboxId"`
 	Sentinel  string `json:"sentinel"`
 	Host      string `json:"host"`
+	// Scope asks for a signing key rather than a value, for a request the
+	// sandbox signed with the sentinel (ADR 26-12-04-798 §3).
+	Scope *sigv4ScopeBody `json:"scope,omitempty"`
+}
+
+type sigv4ScopeBody struct {
+	Date    string `json:"date"`
+	Region  string `json:"region"`
+	Service string `json:"service"`
+}
+
+// sigv4Body is a signing answer: never the secret access key.
+type sigv4Body struct {
+	AccessKeyID  string `json:"accessKeyId"`
+	SessionToken string `json:"sessionToken,omitempty"`
+	// SigningKey is the key derived for the scope asked for, hex.
+	SigningKey string `json:"signingKey"`
 }
 
 type resolveResponseBody struct {
@@ -666,6 +685,8 @@ type resolveResponseBody struct {
 	// proxy reports a refusal or an acceptance of and no others
 	// (ADR 26-10-13-595). Absent is every request.
 	ReportScope []reportRuleBody `json:"reportScope,omitempty"`
+	// SigV4 answers a request with a scope, in place of Value.
+	SigV4 *sigv4Body `json:"sigv4,omitempty"`
 }
 
 type reportRuleBody struct {
@@ -702,7 +723,11 @@ func (r *secretResolver) Resolve(ctx context.Context, req proxy.SecretResolveReq
 		return proxy.SecretResolveResult{}, errors.New("resolve secret: no control plane credential yet")
 	}
 	url := fmt.Sprintf("%s/pool-agent/%s/resolve-sandbox-secret", rc.ControlPlaneURL, rc.PoolID)
-	payload, err := json.Marshal(resolveRequestBody{SandboxID: req.ClientID, Sentinel: req.Sentinel, Host: req.Host})
+	body := resolveRequestBody{SandboxID: req.ClientID, Sentinel: req.Sentinel, Host: req.Host}
+	if req.Scope != (sigv4.Scope{}) {
+		body.Scope = &sigv4ScopeBody{Date: req.Scope.Date, Region: req.Scope.Region, Service: req.Scope.Service}
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return proxy.SecretResolveResult{}, err
 	}
@@ -734,10 +759,17 @@ func (r *secretResolver) Resolve(ctx context.Context, req proxy.SecretResolveReq
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return proxy.SecretResolveResult{}, err
 	}
-	if out.Status != "approved" || out.Value == "" {
+	if out.Status != "approved" || (out.Value == "" && out.SigV4 == nil) {
 		return proxy.SecretResolveResult{}, proxy.ErrSecretResolveDenied
 	}
 	result := proxy.SecretResolveResult{Value: out.Value, SecretID: out.SecretID, Generation: out.ValueGeneration}
+	if out.SigV4 != nil {
+		key, err := hex.DecodeString(out.SigV4.SigningKey)
+		if err != nil || len(key) == 0 || out.SigV4.AccessKeyID == "" {
+			return proxy.SecretResolveResult{}, errors.New("resolve secret: control plane answered an unreadable signing key")
+		}
+		result.SigV4 = &proxy.SecretSigV4Credentials{AccessKeyID: out.SigV4.AccessKeyID, SessionToken: out.SigV4.SessionToken, Key: key}
+	}
 	for _, rule := range out.ReportScope {
 		result.ReportScope = append(result.ReportScope, proxy.SecretReportRule{Host: rule.Host, Paths: rule.Paths, Statuses: rule.Statuses})
 	}
