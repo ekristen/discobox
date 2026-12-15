@@ -969,6 +969,17 @@ func resolveRemoteGitRef(ctx context.Context, source, ref string, explicitRef bo
 	}
 	commit, symbolicRef, defaultBranch, err := parseRemoteRefOutput(out, ref)
 	if err != nil {
+		// A commit named in full is no ref, so a remote this machine can read
+		// lists nothing for it (a public repository; a private one asks for a
+		// credential first, and lookNow pins it then). It pins to itself: the
+		// pool's pull proves the remote has it. The remote's HEAD still names
+		// its default branch.
+		if pinned, ok := pinnedWithoutRemote(ref); ok {
+			if _, _, def, headErr := parseRemoteRefOutput(out, defaultRemoteBranch); headErr == nil {
+				pinned.defaultBranch = def
+			}
+			return pinned, nil
+		}
 		return remoteRef{}, err
 	}
 	pinned := remoteRef{commit: commit, refType: runSourceRefTypeCommit, defaultBranch: defaultBranch}
