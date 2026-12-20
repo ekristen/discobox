@@ -559,6 +559,13 @@ func (s *Service) importSecretBindings(ctx context.Context, projectID string, sb
 			EnvName:    env,
 			CreatedBy:  principal.Actor(),
 		}
+		// An aws secret is delivered only at a variable ending ACCESS_KEY_ID,
+		// with its secret key and session token beside it (ADR 26-12-04-798
+		// §2); an archive is held to it as a binding write is.
+		if err := resourcesecrets.CheckAWSBinding(binding, secret); err != nil {
+			warnings = append(warnings, fmt.Sprintf("%s: %v; the discobox starts without it", env, err))
+			continue
+		}
 		if secret.MaxBindingTTL > 0 {
 			expires := now.Add(time.Duration(secret.MaxBindingTTL) * time.Second)
 			binding.ExpiresAt = &expires

@@ -19,6 +19,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
+	"github.com/discobox-ai/discobox/pkg/sigv4"
 	"github.com/discobox-ai/discobox/pkg/tarsums"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/database"
@@ -351,6 +352,42 @@ func TestImportBindsSecretsByNameAndWarnsAboutTheRest(t *testing.T) {
 	// dropped, and does not fail the import.
 	if len(result.Warnings) != 2 || !strings.Contains(result.Warnings[0], "openai") || !strings.Contains(result.Warnings[1], "PATH is a variable the discobox runs on") {
 		t.Fatalf("warnings = %v, want one naming the missing secret and one the variable the discobox runs on", result.Warnings)
+	}
+}
+
+// An archive binding an aws secret is held to the variable an aws binding
+// write is (ADR 26-12-04-798 §2): one not ending ACCESS_KEY_ID would be
+// delivered without its secret key and session token, so it is left out with
+// a warning rather than bound.
+func TestImportHoldsAnAWSBindingToItsVariable(t *testing.T) {
+	ctx, svc, st, _ := transferFixture(t)
+	configuredHarness(t, st, "codex", "Codex")
+	aws := &model.Secret{ProjectID: "project-1", Name: "aws", Type: model.SecretTypeAWS,
+		Format: sigv4.StaticKeyFormat, FormatSet: true,
+		Routes: []model.SecretRoute{{Hosts: []string{"*.amazonaws.com"}}}, EncryptedValue: []byte(`{}`)}
+	if err := st.CreateSecret(ctx, aws); err != nil {
+		t.Fatalf("create secret: %v", err)
+	}
+	archive := exportArchive(t, func(m *sandboxexport.Manifest) {
+		m.Sandbox.Secrets = []sandboxexport.SecretBinding{
+			{Env: "AWS_ACCESS_KEY_ID", Secret: "aws"},
+			{Env: "AWS_KEY", Secret: "aws"},
+		}
+	}, nil)
+
+	result, err := svc.ImportSandbox(ctx, "project-1", bytes.NewReader(archive), services.SandboxImportOptions{})
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	assignments, err := st.ListSandboxSecrets(ctx, "project-1", result.Sandbox.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assignments) != 1 || assignments[0].EnvName != "AWS_ACCESS_KEY_ID" {
+		t.Fatalf("assignments = %#v, want only the binding at AWS_ACCESS_KEY_ID", assignments)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "AWS_KEY") || !strings.Contains(result.Warnings[0], "ACCESS_KEY_ID") {
+		t.Fatalf("warnings = %v, want one naming AWS_KEY and the variable an aws secret is delivered in", result.Warnings)
 	}
 }
 

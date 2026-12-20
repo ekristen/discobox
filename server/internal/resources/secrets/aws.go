@@ -133,11 +133,11 @@ func (s *Service) describeAWS(ctx context.Context, secret *model.Secret) {
 	secret.AWS = summary
 }
 
-// checkAWSBinding holds a binding of an aws secret to its shape: its
+// CheckAWSBinding holds a binding of an aws secret to its shape: its
 // variable ends in ACCESS_KEY_ID, and the secret key and session token
 // sentinels are delivered beside it (sigv4.DeliveredEnv). It is never raw:
 // the value is a source key nothing in a discobox should hold.
-func checkAWSBinding(binding *model.SecretBinding, secret *model.Secret) error {
+func CheckAWSBinding(binding *model.SecretBinding, secret *model.Secret) error {
 	if secret.Type != model.SecretTypeAWS || !binding.Use {
 		return nil
 	}

@@ -532,7 +532,8 @@ swapped: the pool's proxy signs again what the sandbox signed
   since a session's sentinels come with a token). Its secret key and session
   token sentinels are derived from it (`pkg/sigv4`), not stored.
 - **Delivery.** A binding is delivered in a variable ending `ACCESS_KEY_ID`
-  (`checkAWSBinding`, run with `checkRawBinding` on every binding write); the
+  (`CheckAWSBinding`, run with `checkRawBinding` on every binding write, and
+  by an archive's import, which warns and leaves such a binding out); the
   sandbox service delivers `…SECRET_ACCESS_KEY` and, for a session,
   `…SESSION_TOKEN` beside it (`sentinelDelivery`, `sigv4.DeliveredEnv`). Only
   the key ID is a sentinel the pool watches. Never raw.
